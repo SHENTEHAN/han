@@ -1,23 +1,17 @@
 #if OPEN_EVISION
 using Euresys.Open_eVision;
 using InvoiceEye.Core.Vision;
-using SixLabors.ImageSharp;
-using SixLabors.ImageSharp.PixelFormats;
-using SixLabors.ImageSharp.Processing;
-using System.Reflection;
+using SkiaSharp;
 using CoreRect = InvoiceEye.Core.Vision.Rect;
+using EasyBarCode2 = Euresys.Open_eVision.EasyBarCode2;
 
 namespace InvoiceEye.Api;
 
 /// <summary>
 /// 用 Euresys Open eVision 實作的影像引擎。
 ///
-/// ⚠ 這個檔案是依 Open eVision 官方文件的片段寫成，開發時的環境沒有 Open eVision 可以編譯測試。
-///   類別名稱（EImageC24、EImageBW8、EROIBW8、EasyImage、EQRCodeReader、EBarCode、EMatcher、EOCR2、
-///   EImageEncoder、ECodedImage2、EObjectSelection、EColorLookup、EasyColor）文件上都有；
-///   但部分成員名稱各版本不同，所以那些呼叫用 dynamic 寫，名稱不對時只會在執行時記錄錯誤、
-///   改走備用做法，不會讓整個程式編譯失敗。第一次在 Windows 執行時請看主控台的錯誤訊息，
-///   依你安裝的 Open eVision 版本調整。
+/// 所有 Open eVision 呼叫都用實際型別寫成，並已對照 Open eVision 26.6 的 Open_eVision_NetApi.dll 檢查過。
+/// 換成其他版本時如果成員名稱或參數不同，會在建置時就出現編譯錯誤，而不是執行時才默默失敗。
 /// </summary>
 public sealed class OpenEVisionEngine : IVisionEngine
 {
@@ -26,6 +20,7 @@ public sealed class OpenEVisionEngine : IVisionEngine
     private readonly Dictionary<OcrField, string> _topology;
     private readonly Dictionary<TemplateKind, string> _templatePaths;
     private readonly Dictionary<TemplateKind, (EMatcher Matcher, int W, int H)> _matchers = new();
+    private readonly HashSet<TemplateKind> _missingTemplatesLogged = new();
 
     public OpenEVisionEngine(IConfiguration config, ILogger log)
     {
@@ -54,8 +49,20 @@ public sealed class OpenEVisionEngine : IVisionEngine
         DisposeQuietly(probeGray);
 
         if (_ocrModelPath is null || !File.Exists(_ocrModelPath))
-            _log.LogWarning("找不到 EasyOCR2 模型（Vision:OpenEVision:OcrModel = {Path}），傳統發票的文字辨識會跳過", _ocrModelPath);
+        {
+            // 預設位置沒有模型是 vision/README.md 說明的正常狀態：傳統發票改由使用者輸入。
+            // 只有特別指定了別的路徑卻找不到檔案，才是設定錯誤。
+            var configured = config["OcrModel"];
+            var isDefaultLocation = string.IsNullOrWhiteSpace(configured)
+                || string.Equals(configured.Replace('\\', '/'), DefaultOcrModel, StringComparison.OrdinalIgnoreCase);
+            if (isDefaultLocation)
+                _log.LogInformation("沒有 EasyOCR2 模型（{Path}），傳統發票的號碼與金額改由使用者輸入；放入模型檔後重新啟動即可啟用文字辨識", _ocrModelPath);
+            else
+                _log.LogWarning("找不到設定的 EasyOCR2 模型（Vision:OpenEVision:OcrModel = {Path}），傳統發票的文字辨識會跳過", _ocrModelPath);
+        }
     }
+
+    private const string DefaultOcrModel = "vision/invoice.o2m";
 
     public string Name => "open-evision";
 
@@ -79,18 +86,31 @@ public sealed class OpenEVisionEngine : IVisionEngine
 
     public IVisionImage Load(Stream imageStream)
     {
-        // 先用 ImageSharp 依 EXIF 轉正、縮到長邊 2400 px 並存成 PNG，再交給 Open eVision 載入
+        // 先用 SkiaSharp 依 EXIF 轉正、縮到長邊 2400 px 並存成 PNG，再交給 Open eVision 載入
         var temp = Path.Combine(Path.GetTempPath(), $"invoiceeye_{Guid.NewGuid():N}.png");
-        using (var img = SixLabors.ImageSharp.Image.Load<Rgb24>(imageStream))
+        using (var managed = new SKManagedStream(imageStream))
+        using (var codec = SKCodec.Create(managed) ?? throw new InvalidDataException("無法解讀這張照片的格式"))
         {
-            img.Mutate(x => x.AutoOrient());
-            var longSide = Math.Max(img.Width, img.Height);
-            if (longSide > 2400)
+            var bmp = SKBitmap.Decode(codec) ?? throw new InvalidDataException("無法解碼這張照片");
+            try
             {
-                var scale = 2400.0 / longSide;
-                img.Mutate(x => x.Resize((int)(img.Width * scale), (int)(img.Height * scale)));
+                bmp = ReplaceWith(bmp, AutoOrient(bmp, codec.EncodedOrigin));
+                var longSide = Math.Max(bmp.Width, bmp.Height);
+                if (longSide > 2400)
+                {
+                    var scale = 2400.0 / longSide;
+                    var size = new SKImageInfo((int)(bmp.Width * scale), (int)(bmp.Height * scale));
+                    bmp = ReplaceWith(bmp, bmp.Resize(size, new SKSamplingOptions(SKCubicResampler.Mitchell))
+                        ?? throw new InvalidOperationException("縮小照片失敗"));
+                }
+                using var png = bmp.Encode(SKEncodedImageFormat.Png, 100);
+                using var file = File.Create(temp);
+                png.SaveTo(file);
             }
-            img.SaveAsPng(temp);
+            finally
+            {
+                bmp.Dispose();
+            }
         }
 
         var color = new EImageC24();
@@ -98,8 +118,54 @@ public sealed class OpenEVisionEngine : IVisionEngine
         var gray = new EImageBW8(color.Width, color.Height);
         EasyImage.Convert(color, gray);
         // 熱感紙常偏淡：把灰階拉到全範圍增加對比（失敗就略過）
-        TryRun("EasyImage.Normalize", () => CallStatic(typeof(EasyImage), "Normalize", gray, gray));
+        TryRun("拉高灰階對比", () => StretchContrast(gray));
         return new Image { Color = color, Gray = gray, TempFile = temp };
+    }
+
+    /// <summary>把灰階的最暗～最亮線性拉到 0～255（已經接近全範圍時不動）。</summary>
+    private static void StretchContrast(EImageBW8 gray)
+    {
+        EasyImage.PixelMin(gray, out EBW8 min);
+        EasyImage.PixelMax(gray, out EBW8 max);
+        int lo = min.Value, hi = max.Value;
+        if (hi - lo < 8 || hi - lo >= 240) return; // 幾乎全白／全黑，或已經夠清楚
+        var gain = 255f / (hi - lo);
+        EasyImage.GainOffset(gray, gray, gain, -lo * gain);
+    }
+
+    /// <summary>換成新的點陣圖並釋放舊的（兩者相同時不釋放）。</summary>
+    private static SKBitmap ReplaceWith(SKBitmap old, SKBitmap replacement)
+    {
+        if (!ReferenceEquals(old, replacement)) old.Dispose();
+        return replacement;
+    }
+
+    /// <summary>依 EXIF 方向把照片轉正；已經是正的就回傳原本的點陣圖。</summary>
+    private static SKBitmap AutoOrient(SKBitmap src, SKEncodedOrigin origin)
+    {
+        if (origin == SKEncodedOrigin.TopLeft) return src;
+        float w = src.Width, h = src.Height;
+        var swap = origin is SKEncodedOrigin.LeftTop or SKEncodedOrigin.RightTop
+            or SKEncodedOrigin.RightBottom or SKEncodedOrigin.LeftBottom;
+        // 每種方向對應的轉換：x' = ScaleX·x + SkewX·y + TransX，y' = SkewY·x + ScaleY·y + TransY
+        var m = origin switch
+        {
+            SKEncodedOrigin.TopRight => new SKMatrix(-1, 0, w, 0, 1, 0, 0, 0, 1),     // 左右翻轉
+            SKEncodedOrigin.BottomRight => new SKMatrix(-1, 0, w, 0, -1, h, 0, 0, 1), // 轉 180°
+            SKEncodedOrigin.BottomLeft => new SKMatrix(1, 0, 0, 0, -1, h, 0, 0, 1),   // 上下翻轉
+            SKEncodedOrigin.LeftTop => new SKMatrix(0, 1, 0, 1, 0, 0, 0, 0, 1),       // 沿主對角線翻轉
+            SKEncodedOrigin.RightTop => new SKMatrix(0, -1, h, 1, 0, 0, 0, 0, 1),     // 順時針 90°
+            SKEncodedOrigin.RightBottom => new SKMatrix(0, -1, h, -1, 0, w, 0, 0, 1), // 沿副對角線翻轉
+            SKEncodedOrigin.LeftBottom => new SKMatrix(0, 1, 0, -1, 0, w, 0, 0, 1),   // 逆時針 90°
+            _ => SKMatrix.Identity,
+        };
+        var dst = new SKBitmap(new SKImageInfo(swap ? src.Height : src.Width, swap ? src.Width : src.Height, src.ColorType, src.AlphaType));
+        using var canvas = new SKCanvas(dst);
+        canvas.SetMatrix(m);
+        using var image = SKImage.FromBitmap(src);
+        // 方向轉換都是整數像素對應，用最近鄰取樣就不會糊掉
+        canvas.DrawImage(image, 0, 0, new SKSamplingOptions(SKFilterMode.Nearest));
+        return dst;
     }
 
     // ───────── QR Code（EasyQRCode）─────────
@@ -130,10 +196,9 @@ public sealed class OpenEVisionEngine : IVisionEngine
         // 優先取原始位元組（Big5 品名才能正確解碼）
         try
         {
-            dynamic stream = ((dynamic)code).GetDecodedStream();
             var all = new List<byte>();
-            foreach (dynamic part in stream.DecodedStreamParts)
-                all.AddRange((byte[])part.DecodedData);
+            foreach (var part in code.DecodedStream.DecodedStreamParts)
+                all.AddRange(part.DecodedData);
             if (all.Count > 0) return all.ToArray();
         }
         catch (Exception ex)
@@ -142,7 +207,8 @@ public sealed class OpenEVisionEngine : IVisionEngine
         }
         try
         {
-            string s = code.GetDecodedString();
+            // 不指定模式的 GetDecodedString() 遇到位元組模式（Big5）會丟例外，所以指定 Auto
+            string s = code.GetDecodedString(EByteInterpretationMode.Auto);
             return System.Text.Encoding.UTF8.GetBytes(s);
         }
         catch (Exception ex)
@@ -152,17 +218,32 @@ public sealed class OpenEVisionEngine : IVisionEngine
         }
     }
 
-    // ───────── 一維條碼（EasyBarCode）─────────
+    // ───────── 一維條碼（EasyBarCode2）─────────
+
+    // 同一個 Open eVision 物件不能給多個執行緒同時用，所以共用的讀取器都用鎖保護（多張照片同時上傳時）
+    private readonly object _barcodeLock = new();
+    private EasyBarCode2.EBarCodeReader? _barcodeReader;
 
     public IReadOnlyList<string> ReadBarcodes(IVisionImage image)
     {
         var img = (Image)image;
         try
         {
-            // EBarCode 預設啟用的標準條碼種類包含 Code 39
-            dynamic reader = new EBarCode();
-            string text = reader.Read(img.Gray);
-            return string.IsNullOrWhiteSpace(text) ? Array.Empty<string>() : new[] { text.Trim() };
+            lock (_barcodeLock)
+            {
+                if (_barcodeReader is null)
+                {
+                    // 電子發票證明聯的一維條碼是 Code 39，只啟用這一種，讀得比較快也比較不會誤判
+                    var reader = new EasyBarCode2.EBarCodeReader();
+                    reader.DisableAllSymbologies();
+                    reader.EnableSymbology(EasyBarCode2.EBarCodeSymbologies.Code39);
+                    _barcodeReader = reader;
+                }
+                return _barcodeReader.Read(img.Gray)
+                    .Select(code => code.GetDecodedString().Trim())
+                    .Where(text => text.Length > 0)
+                    .ToArray();
+            }
         }
         catch (Exception ex)
         {
@@ -179,17 +260,14 @@ public sealed class OpenEVisionEngine : IVisionEngine
         try
         {
             var bin = new EImageBW8(img.Width, img.Height);
-            CallStatic(typeof(EasyImage), "Threshold", img.Gray, bin); // 不給門檻值時用自動門檻（Minimum Residue）
+            EasyImage.Threshold(img.Gray, bin); // 不給門檻值時用自動門檻（Minimum Residue）
 
             var encoder = new EImageEncoder();
-            TryRun("設定只編碼白色物件", () =>
-            {
-                dynamic seg = ((dynamic)encoder).GrayscaleSingleThresholdSegmenter;
-                seg.WhiteLayerEncoded = true;
-                seg.BlackLayerEncoded = false;
-            });
+            var seg = encoder.GrayscaleSingleThresholdSegmenter; // 只編碼白色物件（紙張）
+            seg.WhiteLayerEncoded = true;
+            seg.BlackLayerEncoded = false;
             var coded = new ECodedImage2();
-            ((dynamic)encoder).Encode(bin, coded);
+            encoder.Encode(bin, coded);
 
             var selection = new EObjectSelection();
             selection.AddObjects(coded);
@@ -197,11 +275,11 @@ public sealed class OpenEVisionEngine : IVisionEngine
             selection.RemoveUsingUnsignedIntegerFeature(EFeature.Area, minArea, ESingleThresholdMode.Less);
 
             CoreRect? best = null;
-            dynamic sel = selection;
-            int count = (int)sel.ElementCount;
-            for (var i = 0; i < count; i++)
+            // ElementCount / GetElement 用 uint
+            var count = selection.ElementCount;
+            for (uint i = 0; i < count; i++)
             {
-                dynamic el = sel.GetElement(i);
+                ECodedElement el = selection.GetElement(i);
                 float cx = el.BoundingBoxCenterX, cy = el.BoundingBoxCenterY;
                 float w = el.BoundingBoxWidth, h = el.BoundingBoxHeight;
                 var r = new CoreRect((int)(cx - w / 2), (int)(cy - h / 2), (int)w, (int)h).ClampTo(img.Width, img.Height);
@@ -241,17 +319,17 @@ public sealed class OpenEVisionEngine : IVisionEngine
     /// </summary>
     private bool[,] RedMaskWithEasyColor(Image img)
     {
-        dynamic lut = new EColorLookup();
-        lut.ConvertFromRgb(OeEnum("EColorSystem", "Lsh"));
+        var lut = new EColorLookup();
+        lut.ConvertFromRgb(EColorSystem.Lsh);
         var planes = new byte[3][,];
         for (var component = 0; component < 3; component++) // LSH：0=亮度 L、1=飽和度 S、2=色相 H
         {
             var plane = new EImageBW8(img.Width, img.Height);
-            CallStatic(typeof(EasyColor), "GetComponent", img.Color, plane, component, lut);
+            EasyColor.GetComponent(img.Color, plane, (uint)component, lut);
             var file = Path.Combine(Path.GetTempPath(), $"invoiceeye_lsh{component}_{Guid.NewGuid():N}.png");
             try
             {
-                ((dynamic)plane).Save(file);
+                plane.Save(file);
                 planes[component] = ReadGray(file, img.Width, img.Height);
             }
             finally
@@ -272,38 +350,42 @@ public sealed class OpenEVisionEngine : IVisionEngine
         return mask;
     }
 
+    /// <summary>把影像檔解碼成指定的像素格式（灰階 Gray8 或 RGBA8888）。</summary>
+    private static SKBitmap DecodeAs(string file, SKColorType colorType)
+    {
+        using var codec = SKCodec.Create(file) ?? throw new InvalidDataException($"無法讀取影像 {file}");
+        var info = new SKImageInfo(codec.Info.Width, codec.Info.Height, colorType, SKAlphaType.Opaque);
+        return SKBitmap.Decode(codec, info) ?? throw new InvalidDataException($"無法解碼影像 {file}");
+    }
+
     private static byte[,] ReadGray(string file, int width, int height)
     {
-        using var img = SixLabors.ImageSharp.Image.Load<L8>(file);
+        using var bmp = DecodeAs(file, SKColorType.Gray8);
+        var pixels = bmp.GetPixelSpan();
         var result = new byte[width, height];
-        img.ProcessPixelRows(rows =>
+        for (var y = 0; y < Math.Min(height, bmp.Height); y++)
         {
-            for (var y = 0; y < Math.Min(height, rows.Height); y++)
-            {
-                var row = rows.GetRowSpan(y);
-                for (var x = 0; x < Math.Min(width, row.Length); x++) result[x, y] = row[x].PackedValue;
-            }
-        });
+            var row = pixels.Slice(y * bmp.RowBytes, bmp.Width);
+            for (var x = 0; x < Math.Min(width, bmp.Width); x++) result[x, y] = row[x];
+        }
         return result;
     }
 
     /// <summary>備用做法：直接讀像素判斷紅色（R 明顯大於 G、B）。</summary>
     private static bool[,] RedMaskFromPixels(string file, int width, int height)
     {
-        using var img = SixLabors.ImageSharp.Image.Load<Rgb24>(file);
+        using var bmp = DecodeAs(file, SKColorType.Rgba8888);
+        var pixels = bmp.GetPixelSpan();
         var mask = new bool[width, height];
-        img.ProcessPixelRows(rows =>
+        for (var y = 0; y < Math.Min(height, bmp.Height); y++)
         {
-            for (var y = 0; y < Math.Min(height, rows.Height); y++)
+            var row = pixels.Slice(y * bmp.RowBytes, bmp.Width * 4);
+            for (var x = 0; x < Math.Min(width, bmp.Width); x++)
             {
-                var row = rows.GetRowSpan(y);
-                for (var x = 0; x < Math.Min(width, row.Length); x++)
-                {
-                    var p = row[x];
-                    mask[x, y] = p.R > 110 && p.R > p.G * 1.5 && p.R > p.B * 1.4;
-                }
+                int r = row[x * 4], g = row[x * 4 + 1], b = row[x * 4 + 2];
+                mask[x, y] = r > 110 && r > g * 1.5 && r > b * 1.4;
             }
-        });
+        }
         return mask;
     }
 
@@ -347,49 +429,51 @@ public sealed class OpenEVisionEngine : IVisionEngine
         var img = (Image)image;
         try
         {
-            if (!_matchers.TryGetValue(kind, out var m))
+            // 範本快取（Dictionary）和 EMatcher 都是共用的，整段用同一把鎖
+            lock (_matchers)
             {
-                var path = _templatePaths[kind];
-                if (!File.Exists(path))
+                if (!_matchers.TryGetValue(kind, out var m))
                 {
-                    _log.LogWarning("找不到範本圖檔 {Path}（請從發票照片裁下「總計」字樣存成這個檔案）", path);
-                    return null;
+                    var path = _templatePaths[kind];
+                    if (!File.Exists(path))
+                    {
+                        // 和 EasyOCR2 模型一樣，範本是選用的（vision/README.md）：沒有時只提示一次，不每張照片都警告
+                        if (_missingTemplatesLogged.Add(kind))
+                            _log.LogInformation("沒有範本圖檔 {Path}，這個步驟會跳過（做法見 vision/README.md）", path);
+                        return null;
+                    }
+                    var color = new EImageC24();
+                    color.Load(path);
+                    var pattern = new EImageBW8(color.Width, color.Height);
+                    EasyImage.Convert(color, pattern);
+                    var matcher = new EMatcher();
+                    matcher.LearnPattern(pattern);
+                    matcher.MinAngle = -10f;
+                    matcher.MaxAngle = 10f;
+                    matcher.MinScale = 0.6f;
+                    matcher.MaxScale = 1.6f;
+                    matcher.MaxPositions = 1;
+                    m = (matcher, color.Width, color.Height);
+                    _matchers[kind] = m;
+                    DisposeQuietly(color);
+                    DisposeQuietly(pattern);
                 }
-                var color = new EImageC24();
-                color.Load(path);
-                var pattern = new EImageBW8(color.Width, color.Height);
-                EasyImage.Convert(color, pattern);
-                var matcher = new EMatcher();
-                ((dynamic)matcher).LearnPattern(pattern);
-                TryRun("設定比對角度與縮放", () =>
-                {
-                    dynamic d = matcher;
-                    d.MinAngle = -10f; d.MaxAngle = 10f;
-                    d.MinScale = 0.6f; d.MaxScale = 1.6f;
-                });
-                m = (matcher, color.Width, color.Height);
-                _matchers[kind] = m;
-                DisposeQuietly(color);
-                DisposeQuietly(pattern);
+
+                var area = searchArea.ClampTo(img.Width, img.Height);
+                var roi = new EROIBW8();
+                roi.Attach(img.Gray);
+                roi.SetPlacement(area.X, area.Y, area.Width, area.Height);
+                // Match 直接回傳結果；找不到時仍可能回傳一筆分數很低（例如 -1）的結果，所以要看分數
+                var found = m.Matcher.Match(roi);
+                if (found.Length == 0 || found[0].Score < 0.6f) return null;
+
+                var pos = found[0];
+                var w = (int)(m.W * pos.Scale);
+                var h = (int)(m.H * pos.Scale);
+                // Center 是相對於 ROI 的中心點（已用 Open eVision 26.6 實測確認）
+                return new CoreRect(area.X + (int)pos.Center.X - w / 2, area.Y + (int)pos.Center.Y - h / 2, w, h)
+                    .ClampTo(img.Width, img.Height);
             }
-
-            var area = searchArea.ClampTo(img.Width, img.Height);
-            var roi = new EROIBW8();
-            roi.Attach(img.Gray);
-            roi.SetPlacement(area.X, area.Y, area.Width, area.Height);
-            dynamic dm = m.Matcher;
-            dm.Match(roi);
-            if ((int)dm.NumPositions < 1) return null;
-
-            dynamic pos = dm.GetPosition(0);
-            if ((float)pos.Score < 0.6f) return null;
-            float scale = 1f;
-            TryRun("讀取比對縮放", () => scale = (float)pos.Scale);
-            var w = (int)(m.W * scale);
-            var h = (int)(m.H * scale);
-            // 位置是相對於 ROI 的中心點
-            return new CoreRect(area.X + (int)(float)pos.CenterX - w / 2, area.Y + (int)(float)pos.CenterY - h / 2, w, h)
-                .ClampTo(img.Width, img.Height);
         }
         catch (Exception ex)
         {
@@ -400,6 +484,7 @@ public sealed class OpenEVisionEngine : IVisionEngine
 
     // ───────── 文字辨識（EasyOCR2）─────────
 
+    private readonly object _ocrLock = new();
     private EOCR2? _ocr;
 
     public string? ReadText(IVisionImage image, CoreRect area, OcrField field)
@@ -408,17 +493,23 @@ public sealed class OpenEVisionEngine : IVisionEngine
         var img = (Image)image;
         try
         {
-            if (_ocr is null)
+            string text;
+            // 先設定 Topology 再 Read：兩張照片同時處理時，不鎖住的話會用到別人設定的 Topology
+            lock (_ocrLock)
             {
-                _ocr = new EOCR2();
-                _ocr.Load(_ocrModelPath);
+                if (_ocr is null)
+                {
+                    var ocr = new EOCR2();
+                    ocr.Load(_ocrModelPath); // 載入成功才存起來，失敗時下次會重試
+                    _ocr = ocr;
+                }
+                _ocr.Topology = _topology[field];
+                var a = area.ClampTo(img.Width, img.Height);
+                var roi = new EROIBW8();
+                roi.Attach(img.Gray);
+                roi.SetPlacement(a.X, a.Y, a.Width, a.Height);
+                text = _ocr.Read(roi);
             }
-            _ocr.Topology = _topology[field];
-            var a = area.ClampTo(img.Width, img.Height);
-            var roi = new EROIBW8();
-            roi.Attach(img.Gray);
-            roi.SetPlacement(a.X, a.Y, a.Width, a.Height);
-            string text = _ocr.Read(roi);
             _log.LogInformation("EasyOCR2 {Field}: {Text}", field, text);
             return text;
         }
@@ -430,19 +521,6 @@ public sealed class OpenEVisionEngine : IVisionEngine
     }
 
     // ───────── 共用工具 ─────────
-
-    /// <summary>用反射呼叫靜態方法：成員名稱或參數各版本不同時，錯誤只會在執行時出現。</summary>
-    private static object? CallStatic(Type type, string method, params object[] args) =>
-        type.InvokeMember(method,
-            BindingFlags.InvokeMethod | BindingFlags.Public | BindingFlags.Static | BindingFlags.OptionalParamBinding,
-            Type.DefaultBinder, null, args);
-
-    private static object OeEnum(string typeName, string value)
-    {
-        var t = typeof(EImageBW8).Assembly.GetType("Euresys.Open_eVision." + typeName)
-                ?? throw new InvalidOperationException($"Open eVision 裡找不到 {typeName}");
-        return Enum.Parse(t, value, ignoreCase: true);
-    }
 
     private static void DisposeQuietly(object? o)
     {
