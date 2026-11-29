@@ -9,7 +9,8 @@ const state = {
   categories: [],
   month: null,          // "2026-11"，帳本與報表共用
   cards: [],            // 掃描後等待確認的發票
-  showManual: false,
+  showManual: false,    // 手動記帳表單是否展開
+  manual: { kind: "expense", category: null, newCategory: false },
   live: null,           // 即時掃描狀態
   editingFixed: null,   // 正在編輯的固定支出（null = 沒有）
   confirmDelete: null,  // 兩段式刪除的目標
@@ -72,6 +73,7 @@ function setTab(tab) {
   if (state.live && tab !== "scan") stopLive();
   state.tab = tab;
   state.confirmDelete = null;
+  state.showManual = false;
   try { localStorage.setItem("tab", tab); } catch { /* 不能存沒關係 */ }
   document.querySelectorAll(".tab").forEach((b) => b.setAttribute("aria-current", b.dataset.tab === tab ? "page" : "false"));
   render();
@@ -131,9 +133,8 @@ async function renderScan() {
       </div>
       ${liveSupported ? "" : `<p class="muted small">即時掃描需要 HTTPS 連線；目前可以用「拍照」或「從相簿匯入」。</p>`}
       <div id="live-slot"></div>
-      <button class="btn ghost" data-action="toggleManual">＋ 沒有發票？手動記一筆</button>
-      ${state.showManual ? manualFormHtml() : ""}
     </section>
+    ${manualCardHtml()}
     <div id="cards" class="stack">${state.cards.map(cardHtml).join("")}</div>
   `;
 
@@ -147,48 +148,104 @@ async function renderScan() {
   if (state.live) attachLiveView();
 }
 
-function manualFormHtml() {
-  const cats = expenseCategories();
+// ── 手動記帳：沒有發票的支出（夜市、早餐店）或收入 ──
+// 掃描頁和帳本頁都放一個明顯的入口，按下去就展開表單。
+function manualCardHtml() {
+  if (!state.showManual) {
+    return `
+    <section class="card manual-entry">
+      <button class="manual-open" data-action="toggleManual">
+        <span class="manual-icon" aria-hidden="true">
+          <svg viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg>
+        </span>
+        <span class="stack" style="gap:2px;text-align:left">
+          <strong>手動記一筆</strong>
+          <span class="muted small">沒有發票的花費（夜市、早餐店、轉帳）或收入</span>
+        </span>
+      </button>
+    </section>`;
+  }
+  const m = state.manual;
+  const cats = m.kind === "income" ? incomeCategories() : expenseCategories();
   return `
-    <form class="stack" data-submit="saveManual">
-      <div class="grid-2">
-        <label class="field">收支
-          <select name="kind" data-change="manualKind">
-            <option value="expense">支出</option><option value="income">收入</option>
-          </select>
+    <section class="card manual-entry open" id="manual-card">
+      <div class="section-title"><h2>手動記一筆</h2><button class="btn small ghost" data-action="toggleManual">收起</button></div>
+      <form class="stack" data-submit="saveManual">
+        <div class="segmented" role="group" aria-label="收支">
+          <button type="button" data-action="manualKind" data-kind="expense" aria-pressed="${m.kind === "expense"}">支出</button>
+          <button type="button" data-action="manualKind" data-kind="income" aria-pressed="${m.kind === "income"}">收入</button>
+        </div>
+        <label class="field">金額
+          <span class="amount-input"><span aria-hidden="true">$</span><input type="number" name="amount" id="manual-amount" min="1" step="1" inputmode="numeric" required placeholder="0"></span>
         </label>
-        <label class="field">日期<input type="date" name="date" value="${todayStr()}" required></label>
-        <label class="field">金額<input type="number" name="amount" min="1" step="1" inputmode="numeric" required placeholder="例如 50"></label>
-        <label class="field">分類
-          <select name="category" id="manual-category">${cats.map((c) => `<option>${esc(c)}</option>`).join("")}<option value="__new">＋ 自行輸入…</option></select>
-        </label>
-      </div>
-      <label class="field" id="manual-new-wrap" hidden>新分類名稱<input name="newCategory" placeholder="例如：寵物"></label>
-      <label class="field">備註<input name="note" placeholder="例如：夜市雞排"></label>
-      <div class="confirm-bar"><button class="btn primary" type="submit">記一筆</button></div>
-    </form>`;
+        <div class="stack" style="gap:6px">
+          <span class="small muted">分類</span>
+          <div class="cat-picker" role="group" aria-label="分類">
+            ${cats.map((c) => `<button type="button" class="cat-btn" aria-pressed="${c === m.category}" data-action="manualCat" data-cat="${esc(c)}">${esc(c)}</button>`).join("")}
+            <button type="button" class="cat-btn add" aria-pressed="${m.newCategory}" data-action="manualNewCat">＋ 自行輸入</button>
+          </div>
+          ${m.newCategory ? `<input class="inline" name="newCategory" id="manual-new-category" placeholder="新分類名稱，例如：寵物" aria-label="新分類名稱">` : ""}
+        </div>
+        <div class="grid-2">
+          <label class="field">日期<input type="date" name="date" value="${todayStr()}" required></label>
+          <label class="field">備註<input name="note" placeholder="例如：夜市雞排"></label>
+        </div>
+        <button class="btn primary big-submit" type="submit">記下來</button>
+      </form>
+    </section>`;
 }
 
-actions.toggleManual = () => { state.showManual = !state.showManual; renderScan(); };
-actions.manualKind = (el) => {
-  const sel = document.getElementById("manual-category");
-  const cats = el.value === "income" ? incomeCategories() : expenseCategories();
-  sel.innerHTML = cats.map((c) => `<option>${esc(c)}</option>`).join("") + `<option value="__new">＋ 自行輸入…</option>`;
+function rerenderManual() {
+  const card = document.querySelector(".manual-entry");
+  if (!card) return;
+  // 保留已輸入的內容
+  const keep = {};
+  card.querySelectorAll("input[name]").forEach((i) => (keep[i.name] = i.value));
+  card.outerHTML = manualCardHtml();
+  const fresh = document.querySelector(".manual-entry");
+  fresh.querySelectorAll("input[name]").forEach((i) => { if (keep[i.name] !== undefined && keep[i.name] !== "") i.value = keep[i.name]; });
+  return fresh;
+}
+
+actions.toggleManual = () => {
+  state.showManual = !state.showManual;
+  state.manual = { kind: "expense", category: null, newCategory: false };
+  const card = rerenderManual();
+  if (state.showManual && card) {
+    card.scrollIntoView({ behavior: "smooth", block: "start" });
+    document.getElementById("manual-amount")?.focus({ preventScroll: true });
+  }
 };
-$view.addEventListener("change", (e) => {
-  if (e.target.id === "manual-category") document.getElementById("manual-new-wrap").hidden = e.target.value !== "__new";
-});
+actions.manualKind = (el) => {
+  state.manual.kind = el.dataset.kind;
+  state.manual.category = null;
+  state.manual.newCategory = false;
+  rerenderManual();
+};
+actions.manualCat = (el) => {
+  state.manual.category = el.dataset.cat;
+  state.manual.newCategory = false;
+  rerenderManual();
+};
+actions.manualNewCat = () => {
+  state.manual.category = null;
+  state.manual.newCategory = true;
+  rerenderManual();
+  document.getElementById("manual-new-category")?.focus();
+};
 actions.saveManual = async (form) => {
   const f = new FormData(form);
-  let category = f.get("category");
-  if (category === "__new") category = (f.get("newCategory") || "").trim();
-  if (!category) { toast("請輸入分類名稱"); return; }
+  const m = state.manual;
+  const category = m.newCategory ? String(f.get("newCategory") || "").trim() : m.category;
+  const amount = Number(f.get("amount"));
+  if (!(amount > 0)) { toast("請輸入金額"); return; }
+  if (!category) { toast(m.newCategory ? "請輸入新分類名稱" : "請選一個分類"); return; }
   try {
-    await api("POST", "/api/transactions", { date: f.get("date"), kind: f.get("kind"), amount: Number(f.get("amount")), category, note: f.get("note") || null });
+    await api("POST", "/api/transactions", { date: f.get("date"), kind: m.kind, amount, category, note: f.get("note") || null });
     await loadCategories();
-    toast(`已記一筆 ${category} ${money(f.get("amount"))} 元`);
+    toast(`已記${m.kind === "income" ? "收入" : "支出"}：${category} ${money(amount)} 元`);
     state.showManual = false;
-    renderScan();
+    render();
   } catch (e) { toast(e.message); }
 };
 
@@ -483,6 +540,7 @@ async function renderLedger() {
         <div><span>結餘</span><b>${money(income - expense)}</b></div>
       </div>
     </section>
+    ${manualCardHtml()}
     <section class="card">
       <h2>收支明細</h2>
       ${tx.length === 0 ? `<p class="empty">這個月還沒有紀錄。到「掃描」拍一張發票開始記帳吧！</p>` : `
