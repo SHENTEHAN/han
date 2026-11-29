@@ -694,16 +694,206 @@ actions.saveFixed = async (form) => {
 
 // ═══════════════════════ 報表 ═══════════════════════
 
+// ── 圖表共用 ──
+// 分類顏色跟著分類走（依分類清單的固定順序），不會因為排名改變而換色；「其他」和第 9 個以後一律灰色
+function catColor(name, kind) {
+  if (name === "其他") return "var(--c-other)";
+  const list = (kind === "income" ? incomeCategories() : expenseCategories()).filter((c) => c !== "其他");
+  const i = list.indexOf(name);
+  return i >= 0 && i < 8 ? `var(--c${i + 1})` : "var(--c-other)";
+}
+const daysIn = (m) => new Date(...m.split("-").map(Number), 0).getDate();
+const monthShort = (m) => `${Number(m.split("-")[1])}月`;
+const pctText = (a, total) => (total > 0 ? Math.round((a / total) * 100) : 0);
+function niceMax(v) {
+  if (v <= 0) return 100;
+  const p = 10 ** Math.floor(Math.log10(v));
+  return [1, 2, 2.5, 5, 10].map((s) => s * p).find((s) => s >= v);
+}
+const shortMoney = (v) => (v >= 10000 ? `${Number((v / 10000).toFixed(1))}萬` : money(v));
+// 上方圓角、貼齊底線的長條
+function barPath(x, y, w, h, r = 4) {
+  if (h <= 0) return "";
+  r = Math.min(r, w / 2, h);
+  return `M${x},${y + h}V${y + r}Q${x},${y} ${x + r},${y}H${x + w - r}Q${x + w},${y} ${x + w},${y + r}V${y + h}Z`;
+}
+// 跟上月比的小字：▲ 多花／▼ 少花，顏色之外一定有符號和文字
+function deltaHtml(now, before, kind = "expense", label = "比上月") {
+  if (!before && !now) return "";
+  if (!before) return `<span class="delta flat">${label} 新增</span>`;
+  const d = now - before, p = Math.round((d / before) * 100);
+  if (d === 0) return `<span class="delta flat">${label} 持平</span>`;
+  const worse = kind === "expense" ? d > 0 : d < 0;
+  return `<span class="delta ${worse ? "bad" : "good"}">${label} ${d > 0 ? "▲" : "▼"} ${money(Math.abs(d))}（${d > 0 ? "+" : "−"}${Math.abs(p)}%）</span>`;
+}
+function groupTx(tx, kind) {
+  const map = new Map();
+  for (const t of tx) if (t.kind === kind) {
+    const g = map.get(t.category) || { name: t.category, amount: 0, count: 0 };
+    g.amount += t.amount; g.count += 1; map.set(t.category, g);
+  }
+  return [...map.values()].sort((a, b) => b.amount - a.amount);
+}
+
+// 共用提示框：有 data-tip 的圖形，滑鼠移上去或手指點一下就顯示
+const $tip = document.createElement("div");
+$tip.className = "viz-tip"; $tip.hidden = true; $tip.setAttribute("role", "status");
+document.body.appendChild($tip);
+function showTip(el, x, y) {
+  $tip.innerHTML = el.dataset.tip.split("\n").map((l, i) => (i === 0 ? `<b>${esc(l)}</b>` : `<span>${esc(l)}</span>`)).join("");
+  $tip.hidden = false;
+  const w = $tip.offsetWidth, h = $tip.offsetHeight;
+  $tip.style.left = `${Math.max(8, Math.min(window.innerWidth - w - 8, x - w / 2))}px`;
+  $tip.style.top = `${y - h - 12 < 8 ? y + 16 : y - h - 12}px`;
+  document.querySelectorAll(".tip-on").forEach((n) => n.classList.remove("tip-on"));
+  el.classList.add("tip-on");
+}
+function hideTip() { $tip.hidden = true; document.querySelectorAll(".tip-on").forEach((n) => n.classList.remove("tip-on")); }
+$view.addEventListener("pointermove", (e) => {
+  if (e.pointerType !== "mouse") return;
+  const el = e.target.closest("[data-tip]");
+  if (el) showTip(el, e.clientX, e.clientY); else if (!$tip.hidden) hideTip();
+});
+$view.addEventListener("pointerleave", hideTip);
+document.addEventListener("click", (e) => {
+  const el = e.target.closest?.("[data-tip]");
+  if (el && $view.contains(el)) showTip(el, e.clientX, e.clientY); else hideTip();
+});
+window.addEventListener("scroll", hideTip, { passive: true });
+
+// ── 圓餅圖（甜甜圈）──
+function donutHtml(groups, kind, total) {
+  const W = 320, H = 230, cx = W / 2, cy = H / 2, r = 62, sw = 24, C = 2 * Math.PI * r;
+  const gap = groups.length > 1 ? 2 : 0;
+  let acc = 0;
+  const segs = groups.map((g) => {
+    const frac = g.amount / total, start = acc;
+    acc += frac;
+    return { ...g, frac, start, color: catColor(g.name, kind) };
+  });
+  const arcs = segs.map((s) => {
+    const len = Math.max(0.5, s.frac * C - gap);
+    const tip = `${s.name}\n${money(s.amount)} 元・${pctText(s.amount, total)}%・${s.count} 筆`;
+    return `<circle cx="${cx}" cy="${cy}" r="${r}" fill="none" stroke="${s.color}" stroke-width="${sw}"
+      stroke-dasharray="${len} ${C}" stroke-dashoffset="${-(s.start * C + gap / 2)}" transform="rotate(-90 ${cx} ${cy})"
+      class="donut-seg" data-tip="${esc(tip)}"/>`;
+  }).join("");
+  // 外圈標示：只標 4% 以上的，避免擠在一起
+  const labels = segs.length < 2 ? "" : segs.filter((s) => s.frac >= 0.04).map((s) => {
+    const a = (s.start + s.frac / 2) * 2 * Math.PI;
+    const R = r + sw / 2 + 20;
+    const x = cx + R * Math.sin(a), y = cy - R * Math.cos(a);
+    const right = x >= cx;
+    const dotX = right ? x + 5 : x - 5, textX = right ? x + 14 : x - 14;
+    return `<circle cx="${dotX}" cy="${y}" r="5" fill="${s.color}"/>
+      <text x="${textX}" y="${y + 4}" text-anchor="${right ? "start" : "end"}" class="donut-label">${pctText(s.amount, total)}%</text>`;
+  }).join("");
+  return `
+    <svg class="donut" viewBox="0 0 ${W} ${H}" role="img" aria-label="${kind === "income" ? "收入" : "支出"}分類比例圓餅圖，下方清單有完整數字">
+      ${arcs}
+      <text x="${cx}" y="${cy - 8}" text-anchor="middle" class="donut-kind">${kind === "income" ? "收入" : "支出"}</text>
+      <text x="${cx}" y="${cy + 16}" text-anchor="middle" class="donut-total" style="font-size:${money(total).length > 6 ? 18 : 22}px">$${money(total)}</text>
+      ${labels}
+    </svg>`;
+}
+
+// ── 累積支出：本月 vs 上月 ──
+function cumulativeHtml(month, nowTx, prevTx, uptoDay) {
+  const prevMonth = shiftMonth(month, -1);
+  const cum = (tx, m, days, upto) => {
+    const per = Array(days).fill(0);
+    for (const t of tx) if (t.kind === "expense") per[Number(t.date.slice(8, 10)) - 1] += t.amount;
+    let s = 0;
+    return per.map((v, i) => (i < upto ? (s += v) : null));
+  };
+  const dNow = daysIn(month), dPrev = daysIn(prevMonth), days = Math.max(dNow, dPrev);
+  const now = cum(nowTx, month, dNow, uptoDay);
+  const prev = cum(prevTx, prevMonth, dPrev, dPrev);
+  const W = 320, H = 150, L = 34, R = 8, T = 10, B = 20, pw = W - L - R, ph = H - T - B;
+  const max = niceMax(Math.max(1, ...now.filter((v) => v != null), ...prev));
+  const X = (i) => L + (days === 1 ? 0 : (i / (days - 1)) * pw), Y = (v) => T + ph - (v / max) * ph;
+  const line = (arr) => arr.map((v, i) => (v == null ? null : `${X(i).toFixed(1)},${Y(v).toFixed(1)}`)).filter(Boolean).join(" ");
+  const grid = [0, max / 2, max].map((v) => `<line x1="${L}" x2="${W - R}" y1="${Y(v)}" y2="${Y(v)}" class="${v === 0 ? "axis" : "grid"}"/>
+    <text x="${L - 4}" y="${Y(v) + 3}" text-anchor="end" class="tick">${shortMoney(v)}</text>`).join("");
+  const xt = [1, 10, 20, days].map((d) => `<text x="${X(d - 1)}" y="${H - 5}" text-anchor="middle" class="tick">${d}</text>`).join("");
+  const lastI = now.reduce((li, v, i) => (v != null ? i : li), -1);
+  const colW = pw / Math.max(1, days - 1);
+  const hits = Array.from({ length: days }, (_, i) => {
+    const a = now[i], b = prev[i];
+    const tip = `${i + 1} 日累積\n本月 ${a == null ? "—" : `${money(a)} 元`}\n上月 ${b == null ? "—" : `${money(b)} 元`}`;
+    return `<rect x="${X(i) - colW / 2}" y="${T}" width="${colW}" height="${ph}" class="hit" data-tip="${esc(tip)}"/>`;
+  }).join("");
+  return `
+    <svg class="line-chart" viewBox="0 0 ${W} ${H}" role="img" aria-label="本月和上月的累積支出折線圖">
+      ${grid}${xt}
+      <polyline points="${line(prev)}" class="ln prev"/>
+      <polyline points="${line(now)}" class="ln now"/>
+      ${lastI >= 0 ? `<circle cx="${X(lastI)}" cy="${Y(now[lastI])}" r="4" class="pt now"/>` : ""}
+      ${hits}
+    </svg>
+    <div class="legend"><span><i class="sw now"></i>本月</span><span><i class="sw prev"></i>上月</span></div>`;
+}
+
+// ── 近 6 個月支出／收入 ──
+function trendHtml(reports, selected) {
+  const W = 320, H = 160, L = 34, R = 6, T = 10, B = 22, pw = W - L - R, ph = H - T - B;
+  const max = niceMax(Math.max(1, ...reports.flatMap((r) => [r.totalExpense, r.totalIncome])));
+  const Y = (v) => T + ph - (v / max) * ph;
+  const col = pw / reports.length, bw = Math.min(16, (col - 14) / 2);
+  const grid = [0, max / 2, max].map((v) => `<line x1="${L}" x2="${W - R}" y1="${Y(v)}" y2="${Y(v)}" class="${v === 0 ? "axis" : "grid"}"/>
+    <text x="${L - 4}" y="${Y(v) + 3}" text-anchor="end" class="tick">${shortMoney(v)}</text>`).join("");
+  const bars = reports.map((r, i) => {
+    const cx = L + col * i + col / 2;
+    const ex = cx - bw - 1, ix = cx + 1;
+    const tip = `${monthLabel(r.month)}\n支出 ${money(r.totalExpense)} 元\n收入 ${money(r.totalIncome)} 元\n結餘 ${money(r.balance)} 元`;
+    const sel = r.month === selected;
+    return `<g class="trend-col ${sel ? "sel" : ""}">
+      ${sel ? `<rect x="${L + col * i + 2}" y="${T}" width="${col - 4}" height="${ph}" rx="6" class="sel-bg"/>` : ""}
+      <path d="${barPath(ex, Y(r.totalExpense), bw, ph + T - Y(r.totalExpense))}" class="bar-exp"/>
+      <path d="${barPath(ix, Y(r.totalIncome), bw, ph + T - Y(r.totalIncome))}" class="bar-inc"/>
+      <text x="${cx}" y="${H - 6}" text-anchor="middle" class="tick ${sel ? "sel" : ""}">${monthShort(r.month)}</text>
+      <rect x="${L + col * i}" y="${T}" width="${col}" height="${ph + B}" class="hit" data-tip="${esc(tip)}"/>
+    </g>`;
+  }).join("");
+  return `
+    <svg class="line-chart" viewBox="0 0 ${W} ${H}" role="img" aria-label="近 6 個月支出與收入長條圖">${grid}${bars}</svg>
+    <div class="legend"><span><i class="sw exp"></i>支出</span><span><i class="sw inc"></i>收入</span></div>`;
+}
+
+actions.reportKind = (el) => { state.reportKind = el.dataset.kind; renderReport(); };
+
 async function renderReport() {
-  const r = await api("GET", `/api/report?month=${state.month}`);
-  const max = Math.max(1, ...r.byCategory.map((c) => Math.max(c.amount, c.budget || 0)));
-  const daysInMonth = new Date(...state.month.split("-").map(Number), 0).getDate();
+  const month = state.month, prevMonth = shiftMonth(month, -1);
+  const months = Array.from({ length: 6 }, (_, i) => shiftMonth(month, i - 5));
+  const [reports, tx, prevTx] = await Promise.all([
+    Promise.all(months.map((m) => api("GET", `/api/report?month=${m}`))),
+    api("GET", `/api/transactions?month=${month}`),
+    api("GET", `/api/transactions?month=${prevMonth}`),
+  ]);
+  const r = reports[5], pr = reports[4];
+  const kind = state.reportKind || "expense";
+  const groups = groupTx(tx, kind), prevGroups = groupTx(prevTx, kind);
+  const total = groups.reduce((s, g) => s + g.amount, 0);
+
+  // 跟上月比：看的是本月就比「上月同一天為止」，看過去的月份就比整個月
+  const isCurrent = month === todayStr().slice(0, 7);
+  const uptoDay = isCurrent ? Number(todayStr().slice(8, 10)) : daysIn(month);
+  const sumUpto = (list, k, day) => list.filter((t) => t.kind === k && Number(t.date.slice(8, 10)) <= day).reduce((s, t) => s + t.amount, 0);
+  const cmpDay = isCurrent ? Math.min(uptoDay, daysIn(prevMonth)) : daysIn(prevMonth);
+  const nowExp = sumUpto(tx, "expense", uptoDay), prevExp = sumUpto(prevTx, "expense", cmpDay);
+  const nowInc = sumUpto(tx, "income", uptoDay), prevInc = sumUpto(prevTx, "income", cmpDay);
+  const avg6 = reports.reduce((s, x) => s + x.totalExpense, 0) / reports.length;
+  const cmpLabel = isCurrent ? `上月同期（1～${cmpDay} 日）` : "上月";
+
+  const budgetRows = r.byCategory.filter((c) => c.budget);
+  const daysInMonth = daysIn(month);
   const daily = Array.from({ length: daysInMonth }, (_, i) => {
-    const d = `${state.month}-${String(i + 1).padStart(2, "0")}`;
+    const d = `${month}-${String(i + 1).padStart(2, "0")}`;
     return r.daily.find((x) => x.date === d)?.amount || 0;
   });
-  const dmax = Math.max(1, ...daily);
-  const W = 310, H = 110, bw = W / daysInMonth;
+  const dmax = niceMax(Math.max(1, ...daily));
+  const W = 320, H = 110, L = 34, pw = W - L - 4, bw = pw / daysInMonth;
+  const DY = (v) => 8 + (H - 8) - (v / dmax) * (H - 8);
 
   $view.innerHTML = `
     <section class="card">
@@ -711,34 +901,80 @@ async function renderReport() {
       <div class="summary">
         <div><span>支出</span><b>${money(r.totalExpense)}</b></div>
         <div><span>收入</span><b>${money(r.totalIncome)}</b></div>
-        <div><span>結餘</span><b>${money(r.balance)}</b></div>
+        <div><span>結餘</span><b class="${r.balance < 0 ? "neg" : ""}">${money(r.balance)}</b></div>
       </div>
     </section>
     ${r.budgetAlerts.map((a) => `<div class="notice error">⚠ ${esc(a)}</div>`).join("")}
+
     <section class="card">
-      <h2>各分類花費</h2>
-      ${r.byCategory.length === 0 ? `<p class="empty">這個月還沒有支出</p>` : `
-      <div class="stack" style="gap:12px">
-        ${r.byCategory.map((c) => `
-          <div class="bar-row">
-            <span>${esc(c.category)}</span>
-            <div class="bar-track" title="${esc(c.category)} ${money(c.amount)} 元${c.budget ? `／預算 ${money(c.budget)}` : ""}">
-              <div class="bar-fill ${c.budget && c.amount > c.budget ? "over" : ""}" style="width:${(c.amount / max) * 100}%"></div>
-              ${c.budget ? `<div class="bar-budget" style="left:${Math.min(99.5, (c.budget / max) * 100)}%"></div>` : ""}
-            </div>
-            <span class="num">${money(c.amount)}${c.budget ? `<span class="muted small"> / ${money(c.budget)}</span>` : ""}</span>
-          </div>`).join("")}
+      <div class="section-title"><h2>分類比例</h2></div>
+      <div class="segmented" role="group" aria-label="收支">
+        <button type="button" data-action="reportKind" data-kind="expense" aria-pressed="${kind === "expense"}">支出</button>
+        <button type="button" data-action="reportKind" data-kind="income" aria-pressed="${kind === "income"}">收入</button>
       </div>
-      <p class="muted small">直線是預算，用到 80% 會提醒。</p>`}
+      ${groups.length === 0 ? `<p class="empty">這個月還沒有${kind === "income" ? "收入" : "支出"}</p>` : `
+        ${donutHtml(groups, kind, total)}
+        <div class="cat-list">
+          ${groups.map((g) => {
+            const before = prevGroups.find((p) => p.name === g.name)?.amount || 0;
+            return `<div class="cat-row">
+              <i class="dot" style="background:${catColor(g.name, kind)}"></i>
+              <span class="name">${esc(g.name)}</span>
+              <span class="amt num">$${money(g.amount)}</span>
+              <span class="meta">${g.count} 筆・${pctText(g.amount, total)}% ${deltaHtml(g.amount, before, kind)}</span>
+            </div>`;
+          }).join("")}
+          ${prevGroups.filter((p) => !groups.some((g) => g.name === p.name)).map((p) => `
+            <div class="cat-row gone">
+              <i class="dot" style="background:${catColor(p.name, kind)}"></i>
+              <span class="name">${esc(p.name)}</span>
+              <span class="amt num">$0</span>
+              <span class="meta">這個月沒有 ${deltaHtml(0, p.amount, kind)}</span>
+            </div>`).join("")}
+        </div>`}
     </section>
+
+    <section class="card">
+      <div class="section-title"><h2>跟上月比</h2><span class="muted small">${isCurrent ? `比到 ${uptoDay} 日` : "整月"}</span></div>
+      <div class="compare">
+        <div><span>支出</span><b class="num">$${money(nowExp)}</b><small>${cmpLabel} $${money(prevExp)}</small>${deltaHtml(nowExp, prevExp, "expense", "")}</div>
+        <div><span>收入</span><b class="num">$${money(nowInc)}</b><small>${cmpLabel} $${money(prevInc)}</small>${deltaHtml(nowInc, prevInc, "income", "")}</div>
+        <div><span>日均支出</span><b class="num">$${money(Math.round(nowExp / uptoDay))}</b><small>${cmpLabel} $${money(Math.round(prevExp / Math.max(1, cmpDay)))}</small>${deltaHtml(Math.round(nowExp / uptoDay), Math.round(prevExp / Math.max(1, cmpDay)), "expense", "")}</div>
+        <div><span>近 6 個月平均支出</span><b class="num">$${money(Math.round(avg6))}</b><small>本月${r.totalExpense > avg6 ? "高於" : "低於"}平均 $${money(Math.abs(Math.round(r.totalExpense - avg6)))}</small></div>
+      </div>
+      <h3>累積支出</h3>
+      ${cumulativeHtml(month, tx, prevTx, uptoDay)}
+    </section>
+
+    <section class="card">
+      <div class="section-title"><h2>近 6 個月趨勢</h2><span class="muted small">點長條看數字</span></div>
+      ${trendHtml(reports, month)}
+    </section>
+
     <section class="card">
       <h2>每日支出</h2>
-      <svg class="daily-chart" viewBox="0 0 ${W} ${H + 16}" role="img" aria-label="每日支出長條圖">
-        <line x1="0" y1="${H}" x2="${W}" y2="${H}" stroke="var(--line)" />
-        ${daily.map((v, i) => v ? `<rect x="${i * bw + 1}" y="${H - (v / dmax) * (H - 8)}" width="${Math.max(1, bw - 2)}" height="${(v / dmax) * (H - 8)}" rx="2" fill="var(--bar)"><title>${i + 1} 日：${money(v)} 元</title></rect>` : "").join("")}
-        ${[1, 10, 20, daysInMonth].map((d) => `<text x="${(d - 0.5) * bw}" y="${H + 13}" font-size="9" text-anchor="middle" fill="var(--muted)">${d}</text>`).join("")}
+      <svg class="line-chart" viewBox="0 0 ${W} ${H + 18}" role="img" aria-label="每日支出長條圖">
+        ${[0, dmax / 2, dmax].map((v) => `<line x1="${L}" x2="${W - 4}" y1="${DY(v)}" y2="${DY(v)}" class="${v === 0 ? "axis" : "grid"}"/><text x="${L - 4}" y="${DY(v) + 3}" text-anchor="end" class="tick">${shortMoney(v)}</text>`).join("")}
+        ${daily.map((v, i) => `${v ? `<path d="${barPath(L + i * bw + 1, DY(v), Math.max(1, bw - 2), DY(0) - DY(v), 2)}" class="bar-exp"/>` : ""}<rect x="${L + i * bw}" y="8" width="${bw}" height="${H - 8}" class="hit" data-tip="${esc(`${monthShort(month)}${i + 1} 日\n支出 ${money(v)} 元`)}"/>`).join("")}
+        ${[1, 10, 20, daysInMonth].map((d) => `<text x="${L + (d - 0.5) * bw}" y="${H + 14}" text-anchor="middle" class="tick">${d}</text>`).join("")}
       </svg>
     </section>
+
+    ${budgetRows.length ? `
+    <section class="card">
+      <h2>預算進度</h2>
+      <div class="stack" style="gap:12px">
+        ${budgetRows.map((c) => `
+          <div class="bar-row">
+            <span>${esc(c.category)}</span>
+            <div class="bar-track" data-tip="${esc(`${c.category}\n已花 ${money(c.amount)} 元\n預算 ${money(c.budget)} 元`)}">
+              <div class="bar-fill ${c.amount > c.budget ? "over" : ""}" style="width:${Math.min(100, (c.amount / c.budget) * 100)}%"></div>
+            </div>
+            <span class="num">${pctText(c.amount, c.budget)}%</span>
+          </div>`).join("")}
+      </div>
+      <p class="muted small">用到 80% 會提醒，超過會變紅色。</p>
+    </section>` : ""}
     <section class="card">
       <h2>每月預算</h2>
       <form class="stack" data-submit="saveBudgets">
