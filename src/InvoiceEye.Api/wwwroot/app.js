@@ -9,7 +9,6 @@ const state = {
   categories: [],
   month: null,          // "2026-11"，帳本與報表共用
   cards: [],            // 掃描後等待確認的發票
-  showManual: false,    // 手動記帳表單是否展開
   manual: { kind: "expense", category: null, newCategory: false },
   live: null,           // 即時掃描狀態
   editingFixed: null,   // 正在編輯的固定支出（null = 沒有）
@@ -73,7 +72,6 @@ function setTab(tab) {
   if (state.live && tab !== "scan") stopLive();
   state.tab = tab;
   state.confirmDelete = null;
-  state.showManual = false;
   try { localStorage.setItem("tab", tab); } catch { /* 不能存沒關係 */ }
   document.querySelectorAll(".tab").forEach((b) => b.setAttribute("aria-current", b.dataset.tab === tab ? "page" : "false"));
   render();
@@ -149,27 +147,13 @@ async function renderScan() {
 }
 
 // ── 手動記帳：沒有發票的支出（夜市、早餐店）或收入 ──
-// 掃描頁和帳本頁都放一個明顯的入口，按下去就展開表單。
+// 掃描頁和帳本頁都直接顯示欄位，跟拍發票記帳一樣，填完按「記下來」就好。
 function manualCardHtml() {
-  if (!state.showManual) {
-    return `
-    <section class="card manual-entry">
-      <button class="manual-open" data-action="toggleManual">
-        <span class="manual-icon" aria-hidden="true">
-          <svg viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg>
-        </span>
-        <span class="stack" style="gap:2px;text-align:left">
-          <strong>手動記一筆</strong>
-          <span class="muted small">沒有發票的花費（夜市、早餐店、轉帳）或收入</span>
-        </span>
-      </button>
-    </section>`;
-  }
   const m = state.manual;
   const cats = m.kind === "income" ? incomeCategories() : expenseCategories();
   return `
-    <section class="card manual-entry open" id="manual-card">
-      <div class="section-title"><h2>手動記一筆</h2><button class="btn small ghost" data-action="toggleManual">收起</button></div>
+    <section class="card manual-entry" id="manual-card">
+      <div class="section-title"><h2>手動記帳</h2><span class="muted small">夜市・早餐店・轉帳・收入</span></div>
       <form class="stack" data-submit="saveManual">
         <div class="segmented" role="group" aria-label="收支">
           <button type="button" data-action="manualKind" data-kind="expense" aria-pressed="${m.kind === "expense"}">支出</button>
@@ -207,15 +191,6 @@ function rerenderManual() {
   return fresh;
 }
 
-actions.toggleManual = () => {
-  state.showManual = !state.showManual;
-  state.manual = { kind: "expense", category: null, newCategory: false };
-  const card = rerenderManual();
-  if (state.showManual && card) {
-    card.scrollIntoView({ behavior: "smooth", block: "start" });
-    document.getElementById("manual-amount")?.focus({ preventScroll: true });
-  }
-};
 actions.manualKind = (el) => {
   state.manual.kind = el.dataset.kind;
   state.manual.category = null;
@@ -244,7 +219,7 @@ actions.saveManual = async (form) => {
     await api("POST", "/api/transactions", { date: f.get("date"), kind: m.kind, amount, category, note: f.get("note") || null });
     await loadCategories();
     toast(`已記${m.kind === "income" ? "收入" : "支出"}：${category} ${money(amount)} 元`);
-    state.showManual = false;
+    state.manual = { kind: m.kind, category: null, newCategory: false };
     render();
   } catch (e) { toast(e.message); }
 };
@@ -814,5 +789,5 @@ actions.saveBudgets = async (form) => {
 })();
 
 if ("serviceWorker" in navigator && window.isSecureContext) {
-  navigator.serviceWorker.register("sw.js").catch(() => { /* 沒有離線快取也能用 */ });
+  navigator.serviceWorker.register("sw.js", { updateViaCache: "none" }).catch(() => { /* 沒有離線快取也能用 */ });
 }

@@ -25,7 +25,12 @@ builder.Services.AddSingleton<RecognitionService>();
 var app = builder.Build();
 
 app.UseDefaultFiles();
-app.UseStaticFiles();
+// 手機透過 cloudflared 連線時，Cloudflare 和瀏覽器都會快取 .js/.css；
+// 要求每次都向伺服器確認（有 ETag，沒改就回 304，不會多花流量）
+app.UseStaticFiles(new StaticFileOptions
+{
+    OnPrepareResponse = ctx => ctx.Context.Response.Headers.CacheControl = "no-cache",
+});
 
 var api = app.MapGroup("/api");
 
