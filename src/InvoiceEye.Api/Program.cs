@@ -46,14 +46,15 @@ api.MapGet("/status", (IVisionEngine engine, LedgerService ledger, LlmAssistant 
 });
 
 // ───── 辨識 ─────
-api.MapPost("/recognize", async (IFormFile photo, RecognitionService recognizer) =>
+// ai=false：即時掃描每秒送一張畫面，不呼叫 AI，避免用光免費額度
+api.MapPost("/recognize", async (IFormFile photo, bool? ai, RecognitionService recognizer) =>
 {
     if (photo.Length == 0) return Results.BadRequest(new { error = "沒有收到照片" });
     if (photo.Length > 20 * 1024 * 1024) return Results.BadRequest(new { error = "照片太大（上限 20 MB）" });
     await using var stream = photo.OpenReadStream();
     try
     {
-        return Results.Ok(await recognizer.RecognizeAsync(stream));
+        return Results.Ok(await recognizer.RecognizeAsync(stream, useAi: ai ?? true));
     }
     catch (Exception ex)
     {

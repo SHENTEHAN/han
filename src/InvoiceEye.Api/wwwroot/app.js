@@ -255,14 +255,14 @@ async function handleFiles(fileList) {
   }
 }
 
-async function recognize(blob) {
+async function recognize(blob, useAi = true) {
   const form = new FormData();
   form.append("photo", blob, "invoice.jpg");
-  return api("POST", "/api/recognize", form, true);
+  return api("POST", `/api/recognize${useAi ? "" : "?ai=false"}`, form, true);
 }
 
-async function recognizeInto(card, blob) {
-  const r = await recognize(blob);
+async function recognizeInto(card, blob, useAi = true) {
+  const r = await recognize(blob, useAi);
   card.result = r;
   card.status = "ready";
   const inv = r.invoice;
@@ -462,7 +462,7 @@ async function liveTick(video) {
     canvas.getContext("2d").drawImage(video, 0, 0, canvas.width, canvas.height);
     const blob = await new Promise((ok) => canvas.toBlob(ok, "image/jpeg", 0.85));
     const card = { id: ++cardSeq, status: "loading" };
-    await recognizeInto(card, blob);
+    await recognizeInto(card, blob, false); // 每秒一張，不呼叫 AI
     if (card.result.found && card.result.invoice.number) {
       stopLive();
       state.cards.unshift(card);

@@ -24,7 +24,7 @@ public sealed class RecognitionService
         _llm = llm;
     }
 
-    public async Task<object> RecognizeAsync(Stream photo)
+    public async Task<object> RecognizeAsync(Stream photo, bool useAi = true)
     {
         using var buffer = new MemoryStream();
         await photo.CopyToAsync(buffer);
@@ -47,7 +47,8 @@ public sealed class RecognitionService
         // 1. 影像辨識沒讀到的（沒有 QR Code、手寫字），請 AI 看照片補上
         LlmReading? reading = null;
         var aiFields = new List<string>();
-        if (_llm.Enabled && NeedsReading(data))
+        var ai = useAi && _llm.Enabled;
+        if (ai && NeedsReading(data))
         {
             reading = await _llm.ReadInvoiceAsync(bytes, categories);
             if (reading is not null) aiFields = Merge(data, reading);
@@ -56,7 +57,7 @@ public sealed class RecognitionService
         // 2. 依規則分類；規則判斷不出來的，請 AI 依店家、統編、品名推測
         var lines = new CategoryClassifier(_ledger, _ledger).Classify(data).Lines.ToList();
         var reasons = new string?[lines.Count];
-        if (_llm.Enabled && lines.Any(l => l.Category is null))
+        if (ai && lines.Any(l => l.Category is null))
         {
             if (lines is [{ Name: WholeInvoice, Category: null }] && reading?.Category is { } readCat)
             {
