@@ -26,6 +26,8 @@ public enum ClassificationSource
     UserStoreRule = 2,
     Keyword = 3,
     Industry = 4,
+    /// <summary>規則都判斷不出來時，請 AI（Claude）依店家名稱、統編、品名推測。</summary>
+    Llm = 5,
 }
 
 public sealed record ClassifiedLine(string Name, decimal Amount, string? Category, ClassificationSource Source);

@@ -295,3 +295,20 @@ label.field { display: flex; flex-direction: column; gap: 4px; font-size: .85rem
 .amount-input:focus-within { outline: 2px solid var(--accent); border-color: transparent; }
 .amount-input input:focus { outline: none; }
 .btn.big-submit { min-height: 52px; font-size: 1.05rem; width: 100%; }
+
+/* ── 掃描結果：接在「拍發票記帳」卡片裡面 ── */
+.scan-results { display: flex; flex-direction: column; gap: 12px; }
+.scan-results:empty { display: none; }
+.scan-result {
+  display: flex; flex-direction: column; gap: 12px;
+  border-top: 1px solid var(--line); padding-top: 14px;
+}
+.type-chip.ai { background: #ece8fb; color: #4a3aa7; }
+.source-note.ai { color: #4a3aa7; }
+:root[data-theme="dark"] .type-chip.ai { background: #2a2540; color: #b3aaf0; }
+:root[data-theme="dark"] .source-note.ai { color: #b3aaf0; }
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) .type-chip.ai { background: #2a2540; color: #b3aaf0; }
+  :root:not([data-theme="light"]) .source-note.ai { color: #b3aaf0; }
+}
+.ai-hint { margin: 0; }

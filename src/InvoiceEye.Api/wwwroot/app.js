@@ -62,7 +62,7 @@ const incomeCategories = () => state.categories.filter((c) => c.isIncome).map((c
 async function loadCategories() { state.categories = await api("GET", "/api/categories"); }
 
 const sourceLabel = { invoice: "發票", fixed: "固定", manual: "手動", lottery: "中獎" };
-const ruleLabel = { UserItemRule: "依你之前的選擇", UserStoreRule: "依你之前對這間店的選擇", Keyword: "依品名關鍵字", Industry: "依店家行業別", None: "" };
+const ruleLabel = { UserItemRule: "依你之前的選擇", UserStoreRule: "依你之前對這間店的選擇", Keyword: "依品名關鍵字", Industry: "依店家行業別", Llm: "AI 推測", None: "" };
 
 // ═══════════════════════ 分頁切換 ═══════════════════════
 
@@ -130,10 +130,11 @@ async function renderScan() {
         </button>
       </div>
       ${liveSupported ? "" : `<p class="muted small">即時掃描需要 HTTPS 連線；目前可以用「拍照」或「從相簿匯入」。</p>`}
+      ${state.status?.llm ? `<p class="muted small ai-hint">沒有 QR Code 或手寫的發票，會由 AI 看照片幫忙讀號碼、金額和判斷分類。</p>` : ""}
       <div id="live-slot"></div>
+      <div id="cards" class="scan-results">${state.cards.map(cardHtml).join("")}</div>
     </section>
     ${manualCardHtml()}
-    <div id="cards" class="stack">${state.cards.map(cardHtml).join("")}</div>
   `;
 
   for (const id of ["file-camera", "file-album"]) {
@@ -274,7 +275,7 @@ async function recognizeInto(card, blob) {
     sellerTaxId: inv.sellerTaxId,
     randomCode: inv.randomCode,
     items: inv.items,
-    lines: r.lines.map((l) => ({ name: l.name, amount: l.amount, category: l.category, suggested: l.category, source: l.source })),
+    lines: r.lines.map((l) => ({ name: l.name, amount: l.amount, category: l.category, suggested: l.category, source: l.source, reason: l.reason })),
     rememberStore: !!inv.sellerTaxId,
     force: false,
   };
@@ -287,9 +288,9 @@ function renderCards() {
 }
 
 function cardHtml(card) {
-  if (card.status === "loading") return `<section class="card"><div class="row"><div class="spinner"></div><span>辨識中…</span></div></section>`;
-  if (card.status === "error") return `<section class="card"><div class="notice error">辨識失敗：${esc(card.error)}</div><div class="confirm-bar"><button class="btn small" data-action="dismissCard" data-id="${card.id}">關閉</button></div></section>`;
-  if (card.status === "saved") return `<section class="card"><div class="notice good">✔ ${esc(card.savedMessage)}</div>${card.lotteryMessage ? `<div class="notice gold">${esc(card.lotteryMessage)}</div>` : ""}<div class="confirm-bar"><button class="btn small" data-action="dismissCard" data-id="${card.id}">完成</button></div></section>`;
+  if (card.status === "loading") return `<div class="scan-result"><div class="row"><div class="spinner"></div><span>辨識中…${state.status?.llm ? `<span class="muted small">（需要 AI 判讀時約多等幾秒）</span>` : ""}</span></div></div>`;
+  if (card.status === "error") return `<div class="scan-result"><div class="notice error">辨識失敗：${esc(card.error)}</div><div class="confirm-bar"><button class="btn small" data-action="dismissCard" data-id="${card.id}">關閉</button></div></div>`;
+  if (card.status === "saved") return `<div class="scan-result"><div class="notice good">✔ ${esc(card.savedMessage)}</div>${card.lotteryMessage ? `<div class="notice gold">${esc(card.lotteryMessage)}</div>` : ""}<div class="confirm-bar"><button class="btn small" data-action="dismissCard" data-id="${card.id}">完成</button></div></div>`;
 
   const r = card.result, inv = r.invoice, f = card.form;
   const periods = [...new Set([f.periodKey, ...periodList(8)].filter(Boolean))];
@@ -299,10 +300,10 @@ function cardHtml(card) {
   if (!r.found) warnings.unshift("沒有辨識到發票資料，請手動輸入號碼和金額");
 
   return `
-  <section class="card" data-card="${card.id}">
+  <div class="scan-result" data-card="${card.id}">
     <div class="invoice-head">
       <div class="stack" style="gap:4px">
-        <span class="type-chip">${esc(inv.typeName)}${r.engine === "mock" ? "・示範資料" : ""}</span>
+        <span class="row" style="gap:6px"><span class="type-chip">${esc(inv.typeName)}${r.engine === "mock" ? "・示範資料" : ""}</span>${r.aiFields?.length ? `<span class="type-chip ai">AI 判讀：${esc(r.aiFields.join("、"))}</span>` : ""}</span>
         <span class="invoice-number">${esc(f.number ? f.number.replace(/^([A-Z]{2})(\d{8})$/, "$1-$2") : "號碼待輸入")}</span>
         ${inv.storeName || inv.sellerTaxId ? `<span class="muted small">${esc(inv.storeName || "")} ${inv.sellerTaxId ? `統編 ${esc(inv.sellerTaxId)}` : ""}</span>` : ""}
       </div>
@@ -333,7 +334,7 @@ function cardHtml(card) {
               ${[...new Set([...cats, ...(l.category && !cats.includes(l.category) ? [l.category] : [])])].map((c) => `<button type="button" class="cat-btn" aria-pressed="${c === l.category}" data-action="pickCat" data-id="${card.id}" data-line="${i}" data-cat="${esc(c)}">${esc(c)}</button>`).join("")}
               <button type="button" class="cat-btn add" data-action="newCat" data-id="${card.id}" data-line="${i}">＋ 自行輸入</button>
             </div>
-            ${l.category ? (l.category === l.suggested && ruleLabel[l.source] ? `<span class="source-note">自動分類：${ruleLabel[l.source]}</span>` : "") : `<span class="source-note">判斷不出來，請選一個分類或自行輸入</span>`}
+            ${l.category ? (l.category === l.suggested && ruleLabel[l.source] ? `<span class="source-note ${l.source === "Llm" ? "ai" : ""}">自動分類：${ruleLabel[l.source]}${l.reason ? `：${esc(l.reason)}` : ""}</span>` : "") : `<span class="source-note">判斷不出來，請選一個分類或自行輸入</span>`}
           </div>`).join("")}
       </div>
     </div>
@@ -344,7 +345,7 @@ function cardHtml(card) {
       ${card.needsForce ? `<button class="btn" data-action="saveCard" data-id="${card.id}" data-force="1">仍要記帳</button>` : ""}
       <button class="btn primary" data-action="saveCard" data-id="${card.id}" ${r.duplicate ? "disabled" : ""}>確認記帳</button>
     </div>
-  </section>`;
+  </div>`;
 }
 
 const findCard = (id) => state.cards.find((c) => c.id === Number(id));

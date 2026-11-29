@@ -19,6 +19,8 @@ public enum DataSource
     Barcode = 2,
     Ocr = 3,
     Manual = 4,
+    /// <summary>由 AI（Claude）看照片判讀，需要使用者確認。</summary>
+    Llm = 5,
 }
 
 public sealed record InvoiceItem(string Name, decimal Quantity, decimal UnitPrice)
@@ -41,6 +43,9 @@ public sealed class InvoiceData
     public decimal? TotalAmount { get; set; }
     public string? BuyerTaxId { get; set; }
     public string? SellerTaxId { get; set; }
+
+    /// <summary>店家名稱（AI 從發票上讀到的，或從營業登記資料查到的）。</summary>
+    public string? StoreName { get; set; }
     public List<InvoiceItem> Items { get; set; } = new();
 
     public DataSource NumberSource { get; set; }

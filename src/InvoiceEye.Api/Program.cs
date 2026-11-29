@@ -20,6 +20,7 @@ var dbPath = builder.Configuration["Database:Path"] ?? Path.Combine(AppContext.B
 builder.Services.AddSingleton(_ => Db.ForFile(dbPath));
 builder.Services.AddSingleton(sp => new LedgerService(sp.GetRequiredService<Db>()));
 builder.Services.AddSingleton<IVisionEngine>(sp => VisionEngineFactory.Create(builder.Configuration, sp.GetRequiredService<ILogger<Program>>()));
+builder.Services.AddSingleton<LlmAssistant>();
 builder.Services.AddSingleton<RecognitionService>();
 
 var app = builder.Build();
@@ -34,10 +35,12 @@ app.UseStaticFiles(new StaticFileOptions
 
 var api = app.MapGroup("/api");
 
-api.MapGet("/status", (IVisionEngine engine, LedgerService ledger) => new
+api.MapGet("/status", (IVisionEngine engine, LedgerService ledger, LlmAssistant llm) => new
 {
     engine = engine.Name,
     isDemo = engine is MockVisionEngine,
+    llm = llm.Enabled,
+    llmProvider = llm.ProviderName,
     today = ledger.Today,
     currentPeriod = InvoicePeriod.FromDate(ledger.Today).Key,
 });
