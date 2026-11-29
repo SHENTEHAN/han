@@ -550,7 +550,11 @@ actions.deleteTx = async (el) => {
 // ═══════════════════════ 對獎 ═══════════════════════
 
 async function renderLottery() {
-  const [rows, numbers] = await Promise.all([api("GET", "/api/lottery"), api("GET", "/api/winning-numbers")]);
+  const [rows, numbers, sync] = await Promise.all([
+    api("GET", "/api/lottery"), api("GET", "/api/winning-numbers"),
+    api("GET", "/api/winning-numbers/sync").catch(() => null),
+  ]);
+  const syncTime = sync?.lastSuccess ? new Date(sync.lastSuccess).toLocaleString("zh-TW", { month: "numeric", day: "numeric", hour: "2-digit", minute: "2-digit" }) : null;
   const won = rows.filter((r) => r.status === "Won");
   const sel = state.lotteryPeriod || latestDrawnPeriod();
   const existing = numbers.find((n) => n.period === sel);
@@ -573,7 +577,13 @@ async function renderLottery() {
       </div>`}
     </section>
     <section class="card">
-      <div class="section-title"><h2>輸入中獎號碼</h2><span class="muted small">請依財政部公告輸入</span></div>
+      <div class="section-title"><h2>中獎號碼</h2><button class="btn small" data-action="syncWinning">立即更新</button></div>
+      <p class="muted small" style="margin:0">開獎日（單數月 25 日）下午自動從財政部抓取${syncTime ? `，最近更新：${esc(syncTime)}` : ""}${sync?.nextCheck ? `，下次：${esc(sync.nextCheck.slice(5).replace("-", "/"))}` : ""}。</p>
+      ${sync?.error ? `<div class="notice warn">${esc(sync.error)}</div>` : ""}
+      ${numbers.length ? `<p class="small" style="margin:0">已取得：${numbers.map((n) => esc(n.periodDisplay)).join("、")}</p>` : ""}
+    </section>
+    <section class="card">
+      <div class="section-title"><h2>手動修改</h2><span class="muted small">補增開六獎，或自動抓取失敗時使用</span></div>
       <form class="stack" data-submit="saveWinning">
         <label class="field">期別
           <select name="period" data-change="pickLotteryPeriod">${periodList(8).map((p) => `<option value="${p}" ${p === sel ? "selected" : ""}>${periodDisplay(p)}${drawDate(p) > new Date() ? "（尚未開獎）" : ""}</option>`).join("")}</select>
@@ -588,10 +598,17 @@ async function renderLottery() {
         <label class="field">增開六獎（3 碼，沒有就留空，多組用逗號分開）<input class="num" name="sixth" inputmode="numeric" value="${esc(existing?.additionalSixth?.join(","))}"></label>
         <div class="confirm-bar"><button class="btn primary" type="submit">儲存並對獎</button></div>
       </form>
-      ${numbers.length ? `<p class="muted small">已輸入：${numbers.map((n) => esc(n.periodDisplay)).join("、")}</p>` : ""}
     </section>`;
 }
 actions.pickLotteryPeriod = (el) => { state.lotteryPeriod = el.value; renderLottery(); };
+actions.syncWinning = async (el) => {
+  el.disabled = true; el.textContent = "更新中…";
+  try {
+    const r = await api("POST", "/api/winning-numbers/sync");
+    toast(r.error ? r.error : r.updated.length ? `已更新 ${r.updated.map(periodDisplay).join("、")} 的中獎號碼並重新對獎` : "已是最新的中獎號碼", 3500);
+  } catch (e) { toast(e.message); }
+  renderLottery();
+};
 actions.saveWinning = async (form) => {
   const f = new FormData(form);
   const period = f.get("period");
@@ -1003,6 +1020,102 @@ actions.saveBudgets = async (form) => {
   } catch (e) { toast(e.message); }
 };
 
+// ═══════════════════════ 載具（手機條碼）═══════════════════════
+
+// Code 39：每個字 9 條（線、空、線、空…線），1 = 寬、0 = 窄；* 是起訖符號
+const CODE39 = {
+  "0": "000110100", "1": "100100001", "2": "001100001", "3": "101100000", "4": "000110001",
+  "5": "100110000", "6": "001110000", "7": "000100101", "8": "100100100", "9": "001100100",
+  A: "100001001", B: "001001001", C: "101001000", D: "000011001", E: "100011000", F: "001011000",
+  G: "000001101", H: "100001100", I: "001001100", J: "000011100", K: "100000011", L: "001000011",
+  M: "101000010", N: "000010011", O: "100010010", P: "001010010", Q: "000000111", R: "100000110",
+  S: "001000110", T: "000010110", U: "110000001", V: "011000001", W: "111000000", X: "010010001",
+  Y: "110010000", Z: "011010000", "-": "010000101", ".": "110000100", " ": "011000100",
+  "/": "010100010", "+": "010001010", "*": "010010100",
+};
+const carrierValid = (c) => /^\/[0-9A-Z.+\-]{7}$/.test(c);
+
+function code39Svg(text) {
+  const narrow = 2, wide = 6, quiet = 24, h = 100; // 寬窄比 3:1，左右留白 12 個窄條
+  let x = quiet;
+  const bars = [];
+  for (const ch of `*${text}*`) {
+    const p = CODE39[ch];
+    for (let i = 0; i < 9; i++) {
+      const w = p[i] === "1" ? wide : narrow;
+      if (i % 2 === 0) bars.push(`<rect x="${x}" y="0" width="${w}" height="${h}"/>`);
+      x += w;
+    }
+    x += narrow; // 字與字之間的窄空白
+  }
+  const total = x - narrow + quiet;
+  return `<svg class="carrier-barcode" viewBox="0 0 ${total} ${h}" preserveAspectRatio="none" shape-rendering="crispEdges" role="img" aria-label="手機條碼 ${esc(text)}"><rect width="${total}" height="${h}" fill="#fff"/><g fill="#000">${bars.join("")}</g></svg>`;
+}
+
+const $sheet = document.getElementById("carrier-sheet");
+let carrierEditing = false;
+
+function renderCarrierSheet() {
+  const code = state.carrier;
+  if (code && !carrierEditing) {
+    $sheet.innerHTML = `
+      <div class="carrier-card">
+        <div class="carrier-title">手機條碼載具</div>
+        ${code39Svg(code)}
+        <div class="carrier-code">${esc(code)}</div>
+        <p class="carrier-hint">結帳時給店員掃描，發票會存進載具。掃不到的話把螢幕亮度調高。</p>
+        <div class="carrier-actions">
+          <button type="button" class="btn" data-carrier="edit">修改</button>
+          <button type="button" class="btn primary" data-carrier="close">關閉</button>
+        </div>
+      </div>`;
+  } else {
+    $sheet.innerHTML = `
+      <form class="carrier-card" data-carrier-form>
+        <div class="carrier-title">${code ? "修改" : "設定"}手機條碼</div>
+        <label class="field">手機條碼（「/」加 7 碼，在財政部電子發票 App 或平台可以看到）
+          <input name="code" value="${esc(code || "")}" placeholder="/AB12C+3" maxlength="8" autocapitalize="characters" autocomplete="off" spellcheck="false" class="num" required>
+        </label>
+        <p class="carrier-hint">只需要條碼號碼，不用輸入驗證碼。</p>
+        <div class="carrier-actions">
+          ${code ? `<button type="button" class="btn danger" data-carrier="delete">刪除</button>` : ""}
+          <button type="button" class="btn" data-carrier="${code ? "cancel" : "close"}">取消</button>
+          <button type="submit" class="btn primary">儲存</button>
+        </div>
+      </form>`;
+    setTimeout(() => $sheet.querySelector("input")?.focus(), 50);
+  }
+}
+
+function openCarrier() { carrierEditing = false; $sheet.hidden = false; renderCarrierSheet(); }
+function closeCarrier() { $sheet.hidden = true; $sheet.innerHTML = ""; }
+
+document.getElementById("carrier-btn").addEventListener("click", openCarrier);
+document.addEventListener("keydown", (e) => { if (e.key === "Escape" && !$sheet.hidden) closeCarrier(); });
+$sheet.addEventListener("click", async (e) => {
+  if (e.target === $sheet) { closeCarrier(); return; } // 點背景關閉
+  const act = e.target.closest("[data-carrier]")?.dataset.carrier;
+  if (act === "close") closeCarrier();
+  else if (act === "edit") { carrierEditing = true; renderCarrierSheet(); }
+  else if (act === "cancel") { carrierEditing = false; renderCarrierSheet(); }
+  else if (act === "delete") await saveCarrier("");
+});
+$sheet.addEventListener("submit", async (e) => {
+  e.preventDefault();
+  const code = String(new FormData(e.target).get("code") || "").trim().toUpperCase();
+  if (!carrierValid(code)) { toast("手機條碼格式是「/」加 7 碼英數字，例如 /AB12C+3", 3500); return; }
+  await saveCarrier(code);
+});
+async function saveCarrier(code) {
+  try {
+    const r = await api("PUT", "/api/carrier", { code });
+    state.carrier = r.code;
+    carrierEditing = false;
+    toast(code ? "已儲存手機條碼" : "已刪除手機條碼");
+    if (state.carrier) renderCarrierSheet(); else closeCarrier();
+  } catch (err) { toast(err.message); }
+}
+
 // ═══════════════════════ 啟動 ═══════════════════════
 
 (async function start() {
@@ -1016,6 +1129,7 @@ actions.saveBudgets = async (form) => {
       badge.hidden = false;
     }
     await loadCategories();
+    try { state.carrier = (await api("GET", "/api/carrier")).code; } catch { /* 載具讀不到不影響其他功能 */ }
   } catch (e) {
     $view.innerHTML = `<div class="notice error">連不到電腦端的伺服器：${esc(e.message)}<br>請確認電腦已執行程式，且手機和電腦連在同一個 Wi-Fi。</div>`;
     return;

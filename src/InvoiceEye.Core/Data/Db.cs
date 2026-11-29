@@ -139,5 +139,6 @@ public sealed class Db
         CREATE TABLE IF NOT EXISTS store_rules (seller_tax_id TEXT PRIMARY KEY, category TEXT NOT NULL);
         CREATE TABLE IF NOT EXISTS item_rules (item_name TEXT PRIMARY KEY, category TEXT NOT NULL);
         CREATE TABLE IF NOT EXISTS business_registry (tax_id TEXT PRIMARY KEY, name TEXT NULL, industry TEXT NULL);
+        CREATE TABLE IF NOT EXISTS settings (key TEXT PRIMARY KEY, value TEXT NULL);
         """;
 }

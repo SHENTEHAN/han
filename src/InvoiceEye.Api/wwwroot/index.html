@@ -11,7 +11,7 @@
   <link rel="apple-touch-icon" href="icons/icon-192.png">
   <meta name="apple-mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-title" content="恭喜發財">
-  <link rel="stylesheet" href="app.css?v=6">
+  <link rel="stylesheet" href="app.css?v=9">
 </head>
 <body>
   <header class="topbar">
@@ -19,10 +19,18 @@
       <img src="icons/icon.svg" alt="" width="28" height="28">
       <span>恭喜發財</span>
     </div>
-    <span id="engine-badge" class="engine-badge" hidden></span>
+    <div class="topbar-right">
+      <span id="engine-badge" class="engine-badge" hidden></span>
+      <button id="carrier-btn" class="carrier-btn" type="button" aria-label="出示載具條碼">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 6v12M7 6v12M10 6v12M14 6v12M16 6v12M20 6v12"/></svg>
+        <span>載具</span>
+      </button>
+    </div>
   </header>
 
   <main id="view" aria-live="polite"></main>
+
+  <div id="carrier-sheet" class="carrier-sheet" role="dialog" aria-modal="true" aria-label="載具條碼" hidden></div>
 
   <div id="toast" class="toast" role="status" hidden></div>
 
@@ -49,6 +57,6 @@
     </button>
   </nav>
 
-  <script src="app.js?v=6"></script>
+  <script src="app.js?v=9"></script>
 </body>
 </html>

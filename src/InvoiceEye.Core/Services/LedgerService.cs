@@ -125,6 +125,34 @@ public sealed class LedgerService : IUserRuleStore, IBusinessRegistry
         return (string?)Db.Scalar(c, "SELECT name FROM business_registry WHERE tax_id = $t", ("$t", sellerTaxId));
     }
 
+    // ───────────── 載具（手機條碼）─────────────
+
+    private static readonly System.Text.RegularExpressions.Regex CarrierPattern = new(@"^/[0-9A-Z.+\-]{7}$");
+
+    /// <summary>手機條碼載具格式：「/」開頭加 7 碼（數字、大寫英文、「.」「+」「-」），例如 /AB12C+3。</summary>
+    public static bool IsValidCarrier(string? code) => code is not null && CarrierPattern.IsMatch(code);
+
+    public string? GetCarrier()
+    {
+        using var c = _db.Open();
+        return (string?)Db.Scalar(c, "SELECT value FROM settings WHERE key = 'carrier'");
+    }
+
+    /// <summary>儲存手機條碼；傳 null 或空字串就刪除。格式不對時丟 ArgumentException。</summary>
+    public void SetCarrier(string? code)
+    {
+        code = code?.Trim().ToUpperInvariant();
+        using var c = _db.Open();
+        if (string.IsNullOrEmpty(code))
+        {
+            Db.Exec(c, "DELETE FROM settings WHERE key = 'carrier'");
+            return;
+        }
+        if (!IsValidCarrier(code))
+            throw new ArgumentException("手機條碼格式是「/」加 7 碼英數字，例如 /AB12C+3");
+        Db.Exec(c, "INSERT INTO settings(key, value) VALUES ('carrier', $v) ON CONFLICT(key) DO UPDATE SET value = $v", ("$v", code));
+    }
+
     public void RememberStore(string sellerTaxId, string category)
     {
         using var c = _db.Open();

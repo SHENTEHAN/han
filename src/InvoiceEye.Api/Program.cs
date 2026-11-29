@@ -22,6 +22,8 @@ builder.Services.AddSingleton(sp => new LedgerService(sp.GetRequiredService<Db>(
 builder.Services.AddSingleton<IVisionEngine>(sp => VisionEngineFactory.Create(builder.Configuration, sp.GetRequiredService<ILogger<Program>>()));
 builder.Services.AddSingleton<LlmAssistant>();
 builder.Services.AddSingleton<RecognitionService>();
+builder.Services.AddSingleton<WinningNumbersSync>();
+builder.Services.AddHostedService(sp => sp.GetRequiredService<WinningNumbersSync>());
 
 var app = builder.Build();
 
@@ -111,6 +113,17 @@ static IResult SaveFixed(FixedExpense e, LedgerService ledger)
 // ───── 對獎 ─────
 api.MapGet("/lottery", (LedgerService ledger) => ledger.LotteryOverview().Select(Dto.LotteryRow));
 api.MapGet("/winning-numbers", (LedgerService ledger) => ledger.GetAllWinningNumbers().Select(Dto.Winning));
+// 自動抓財政部中獎號碼：狀態與「立即更新」
+api.MapGet("/winning-numbers/sync", (WinningNumbersSync sync) => new
+{
+    lastSuccess = sync.LastSuccess, error = sync.LastError,
+    nextCheck = sync.NextCheck?.ToString("yyyy-MM-dd HH:mm"),
+});
+api.MapPost("/winning-numbers/sync", async (WinningNumbersSync sync) =>
+{
+    var r = await sync.SyncAsync();
+    return new { updated = r.UpdatedPeriods, error = r.Error, lastSuccess = sync.LastSuccess };
+});
 api.MapPut("/winning-numbers/{period}", (string period, WinningNumbersRequest req, LedgerService ledger) =>
 {
     if (!InvoicePeriod.TryParseKey(period, out var p))
@@ -120,6 +133,14 @@ api.MapPut("/winning-numbers/{period}", (string period, WinningNumbersRequest re
         (req.AdditionalSixth ?? new List<string>()).Select(x => x.Trim()).Where(x => x.Length > 0).ToList());
     var errors = ledger.SaveWinningNumbers(w);
     return errors.Count == 0 ? Results.NoContent() : Results.BadRequest(new { errors });
+});
+
+// ───── 載具（手機條碼）─────
+api.MapGet("/carrier", (LedgerService ledger) => new { code = ledger.GetCarrier() });
+api.MapPut("/carrier", (CarrierRequest req, LedgerService ledger) =>
+{
+    try { ledger.SetCarrier(req.Code); return Results.Ok(new { code = ledger.GetCarrier() }); }
+    catch (ArgumentException ex) { return Results.BadRequest(new { error = ex.Message }); }
 });
 
 // ───── 報表 ─────
@@ -140,6 +161,7 @@ api.MapPost("/registry/import", async (IFormFile file, LedgerService ledger) =>
 app.Run();
 
 public sealed record BudgetRequest(decimal? Budget);
+public sealed record CarrierRequest(string? Code);
 public sealed record WinningNumbersRequest(string Special, string Grand, List<string> First, List<string>? AdditionalSixth);
 
 public partial class Program;

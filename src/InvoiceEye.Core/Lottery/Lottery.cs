@@ -2,7 +2,7 @@ using InvoiceEye.Core.Models;
 
 namespace InvoiceEye.Core.Lottery;
 
-/// <summary>某一期的中獎號碼（由使用者依財政部公告輸入）。</summary>
+/// <summary>某一期的中獎號碼（自動從財政部抓取，或由使用者手動輸入）。</summary>
 public sealed record WinningNumbers(
     InvoicePeriod Period,
     string Special,
@@ -66,7 +66,7 @@ public sealed record LotteryResult(
     {
         LotteryStatus.InvalidNumber => "發票號碼不完整，無法對獎",
         LotteryStatus.NotDrawn => $"尚未開獎（{DrawDate:yyyy/M/d} 開獎）",
-        LotteryStatus.WinningNumbersMissing => "已開獎，請先輸入這一期的中獎號碼",
+        LotteryStatus.WinningNumbersMissing => "已開獎，還沒取得這一期的中獎號碼（會自動從財政部抓取）",
         LotteryStatus.NoPrize => "沒有中獎",
         LotteryStatus.Won => $"恭喜中「{LotteryChecker.PrizeName(Prize)}」{PrizeAmount:#,0} 元，請於 {ClaimEnd:yyyy/M/d} 前兌領",
         LotteryStatus.WonExpired => $"中「{LotteryChecker.PrizeName(Prize)}」{PrizeAmount:#,0} 元，但已超過兌獎期限（{ClaimEnd:yyyy/M/d}）",
