@@ -161,6 +161,25 @@ label.field { display: flex; flex-direction: column; gap: 4px; font-size: .85rem
 .value.income { color: var(--good); }
 .date-group { font-size: .8rem; font-weight: 700; color: var(--muted); padding-top: 10px; }
 
+/* ── 每日支出月曆 ── */
+.calendar { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); gap: 4px; }
+.cal-head { text-align: center; font-size: .72rem; color: var(--muted); padding-bottom: 2px; }
+.cal-cell {
+  display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 1px;
+  min-height: 46px; padding: 2px 0; border: 1px solid transparent; border-radius: 9px;
+  background: var(--surface-2); color: var(--text); font: inherit; cursor: pointer; min-width: 0;
+}
+.cal-cell.empty { background: transparent; cursor: default; }
+.cal-cell.future { opacity: .45; }
+.cal-day { font-size: .78rem; font-weight: 600; line-height: 1.1; }
+.cal-amt { font-size: .62rem; line-height: 1.1; max-width: 100%; overflow: hidden; text-overflow: clip; white-space: nowrap; }
+.cal-cell.lv1 { background: color-mix(in srgb, var(--viz-exp) 15%, var(--surface)); }
+.cal-cell.lv2 { background: color-mix(in srgb, var(--viz-exp) 32%, var(--surface)); }
+.cal-cell.lv3 { background: color-mix(in srgb, var(--viz-exp) 52%, var(--surface)); }
+.cal-cell.lv4 { background: color-mix(in srgb, var(--viz-exp) 75%, var(--surface)); color: #fff; }
+.cal-cell.today { border-color: var(--text); }
+.cal-cell[aria-pressed="true"] { border-color: var(--accent); box-shadow: 0 0 0 2px var(--accent); }
+
 /* ── 月份切換、總覽 ── */
 .month-switch { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
 .month-switch strong { font-size: 1.1rem; }
@@ -279,7 +298,7 @@ label.field { display: flex; flex-direction: column; gap: 4px; font-size: .85rem
 .live-controls { position: absolute; left: 12px; right: 12px; bottom: 12px; display: grid; grid-template-columns: 1fr 2fr; gap: 10px; }
 .live-controls .btn { min-height: 48px; }
 .live-controls .btn:not(.primary) { background: rgba(255, 255, 255, .92); color: #1f2328; border-color: transparent; }
-#cards { scroll-margin-top: 64px; }
+#cards, #ledger-list { scroll-margin-top: 64px; }
 
 /* ── 載入中、Toast ── */
 .spinner { width: 22px; height: 22px; border: 3px solid var(--line); border-top-color: var(--accent); border-radius: 50%; animation: spin .8s linear infinite; }

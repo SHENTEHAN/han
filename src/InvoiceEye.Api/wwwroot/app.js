@@ -609,8 +609,13 @@ async function renderLedger() {
   const tx = await api("GET", `/api/transactions?month=${state.month}`);
   const expense = tx.filter((t) => t.kind === "expense").reduce((s, t) => s + t.amount, 0);
   const income = tx.filter((t) => t.kind === "income").reduce((s, t) => s + t.amount, 0);
+  // 點日曆上的某一天，下面的明細只顯示那一天
+  const day = state.ledgerDay?.startsWith(state.month) ? state.ledgerDay : null;
+  const shown = day ? tx.filter((t) => t.date === day) : tx;
   const groups = {};
-  for (const t of tx) (groups[t.date] ||= []).push(t);
+  for (const t of shown) (groups[t.date] ||= []).push(t);
+  const dayExp = shown.filter((t) => t.kind === "expense").reduce((s, t) => s + t.amount, 0);
+  const dayInc = shown.filter((t) => t.kind === "income").reduce((s, t) => s + t.amount, 0);
 
   $view.innerHTML = `
     <section class="card">
@@ -621,10 +626,19 @@ async function renderLedger() {
         <div><span>結餘</span><b>${money(income - expense)}</b></div>
       </div>
     </section>
-    ${manualCardHtml()}
     <section class="card">
-      <h2>收支明細</h2>
-      ${tx.length === 0 ? `<p class="empty">這個月還沒有紀錄。到「掃描」拍一張發票開始記帳吧！</p>` : `
+      <div class="section-title"><h2>每日支出</h2><span class="muted small">點日期看當天明細</span></div>
+      ${calendarHtml(state.month, tx, day)}
+    </section>
+    ${manualCardHtml()}
+    <section class="card" id="ledger-list">
+      ${day ? `
+      <div class="section-title">
+        <h2>${dayLabel(day)}</h2>
+        <button class="btn small ghost" data-action="pickDay" data-date="">看整個月</button>
+      </div>
+      <p class="muted small">支出 $${money(dayExp)}${dayInc ? `・收入 $${money(dayInc)}` : ""}・${shown.length} 筆</p>` : `<h2>收支明細</h2>`}
+      ${shown.length === 0 ? `<p class="empty">${day ? "這一天沒有紀錄" : "這個月還沒有紀錄。到「掃描」拍一張發票開始記帳吧！"}</p>` : `
       <div class="list">
         ${Object.entries(groups).map(([date, items]) => `
           <div class="date-group">${esc(date)}</div>
@@ -644,6 +658,40 @@ async function renderLedger() {
       </div>`}
     </section>`;
 }
+const WEEKDAYS = ["日", "一", "二", "三", "四", "五", "六"];
+const dayLabel = (d) => { const [y, m, dd] = d.split("-").map(Number); return `${m} 月 ${dd} 日（${WEEKDAYS[new Date(y, m - 1, dd).getDay()]}）`; };
+
+// 月曆：每一格是當天的支出，顏色越深花越多
+function calendarHtml(month, tx, selected) {
+  const [y, m] = month.split("-").map(Number);
+  const days = daysIn(month), lead = new Date(y, m - 1, 1).getDay(), today = todayStr();
+  const spent = {};
+  for (const t of tx) if (t.kind === "expense") spent[t.date] = (spent[t.date] || 0) + t.amount;
+  const max = Math.max(1, ...Object.values(spent));
+  const cells = [];
+  for (let i = 0; i < lead; i++) cells.push(`<span class="cal-cell empty"></span>`);
+  for (let d = 1; d <= days; d++) {
+    const date = `${month}-${String(d).padStart(2, "0")}`;
+    const v = spent[date] || 0;
+    const level = v ? Math.max(1, Math.ceil((v / max) * 4)) : 0; // 0～4 級
+    cells.push(`<button type="button" class="cal-cell lv${level}${date === today ? " today" : ""}${date > today ? " future" : ""}"
+      data-action="pickDay" data-date="${date}" aria-pressed="${date === selected}" aria-label="${esc(`${dayLabel(date)} 支出 ${money(v)} 元`)}">
+      <span class="cal-day">${d}</span><span class="cal-amt num">${v ? shortMoney(v) : ""}</span>
+    </button>`);
+  }
+  return `<div class="calendar">
+    ${WEEKDAYS.map((w) => `<span class="cal-head">${w}</span>`).join("")}
+    ${cells.join("")}
+  </div>`;
+}
+actions.pickDay = async (el) => {
+  const date = el.dataset.date;
+  state.ledgerDay = date && date !== state.ledgerDay ? date : null; // 再點一次同一天 = 取消
+  await render();
+  // 明細在手動記帳下面，選了日期就直接捲過去
+  if (state.ledgerDay) document.getElementById("ledger-list")?.scrollIntoView({ behavior: "smooth", block: "start" });
+};
+
 actions.askDelete = (el) => { state.confirmDelete = Number(el.dataset.id); render(); };
 actions.deleteTx = async (el) => {
   try { await api("DELETE", `/api/transactions/${el.dataset.id}`); toast("已刪除"); }
