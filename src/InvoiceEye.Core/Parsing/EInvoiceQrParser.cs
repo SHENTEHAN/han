@@ -139,6 +139,7 @@ public static class EInvoiceQrParser
             catch (FormatException)
             {
                 data.Warnings.Add("品項明細是 Base64 編碼，但無法解碼");
+                CheckComplete(parts, right, data);
                 return;
             }
         }
@@ -151,6 +152,19 @@ public static class EInvoiceQrParser
             if (!decimal.TryParse(itemFields[i + 2], NumberStyles.Number, CultureInfo.InvariantCulture, out var price)) continue;
             data.Items.Add(new InvoiceItem(name, qty, price));
         }
+        CheckComplete(parts, right, data);
+    }
+
+    /// <summary>
+    /// 右邊 QR Code 沒讀到、而且品項比「交易品目總筆數」少，就是沒讀完整。
+    /// （品項太多時 QR Code 本來就記不下全部，但那時右邊 QR Code 會讀到，不算沒讀完整。）
+    /// </summary>
+    private static void CheckComplete(List<string> parts, string? right, InvoiceData data)
+    {
+        if (!string.IsNullOrEmpty(right)) return;
+        if (parts.Count < 3 || !int.TryParse(parts[2], out var total) || data.Items.Count >= total) return;
+        data.ItemsIncomplete = true;
+        data.Warnings.Add($"右邊的 QR Code 沒讀到，品項可能不完整（讀到 {data.Items.Count} / {total} 筆）；沒讀到的金額列在「未讀到的品項」");
     }
 
     public static bool TryParseRocDate(string s, out DateOnly date)

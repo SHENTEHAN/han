@@ -267,10 +267,19 @@ label.field { display: flex; flex-direction: column; gap: 4px; font-size: .85rem
 .status.InvalidNumber { background: var(--accent-soft); color: var(--accent); }
 
 /* ── 即時掃描 ── */
-.live { position: relative; border-radius: var(--radius); overflow: hidden; background: #000; aspect-ratio: 3 / 4; max-width: 100%; }
+/* 高度限制在一個畫面內（扣掉上方標題列與下方分頁列），捲到這裡就能看到整個鏡頭和按鈕 */
+#live-slot { scroll-margin-top: 64px; }
+.live {
+  position: relative; border-radius: var(--radius); overflow: hidden; background: #000; aspect-ratio: 3 / 4;
+  width: min(100%, calc((100vh - 160px) * 3 / 4)); width: min(100%, calc((100dvh - 160px) * 3 / 4)); margin: 0 auto;
+}
 .live video { width: 100%; height: 100%; object-fit: cover; display: block; }
-.live .frame { position: absolute; inset: 12% 10%; border: 3px solid rgba(255, 255, 255, .85); border-radius: 16px; box-shadow: 0 0 0 999px rgba(0, 0, 0, .35); }
-.live .hint { position: absolute; left: 0; right: 0; bottom: 12px; text-align: center; color: #fff; font-size: .9rem; text-shadow: 0 1px 2px #000; }
+.live .frame { position: absolute; inset: 12% 10% 20%; border: 3px solid rgba(255, 255, 255, .85); border-radius: 16px; box-shadow: 0 0 0 999px rgba(0, 0, 0, .35); }
+.live .hint { position: absolute; left: 8px; right: 8px; top: 10px; text-align: center; color: #fff; font-size: .9rem; text-shadow: 0 1px 2px #000; }
+.live-controls { position: absolute; left: 12px; right: 12px; bottom: 12px; display: grid; grid-template-columns: 1fr 2fr; gap: 10px; }
+.live-controls .btn { min-height: 48px; }
+.live-controls .btn:not(.primary) { background: rgba(255, 255, 255, .92); color: #1f2328; border-color: transparent; }
+#cards { scroll-margin-top: 64px; }
 
 /* ── 載入中、Toast ── */
 .spinner { width: 22px; height: 22px; border: 3px solid var(--line); border-top-color: var(--accent); border-radius: 50%; animation: spin .8s linear infinite; }
@@ -340,3 +349,26 @@ label.field { display: flex; flex-direction: column; gap: 4px; font-size: .85rem
 .carrier-code { text-align: center; font-family: var(--num); font-size: 1.6rem; font-weight: 700; letter-spacing: .15em; }
 .carrier-hint { margin: 0; font-size: .85rem; color: #646b73; text-align: center; }
 .carrier-actions { display: flex; gap: 8px; justify-content: flex-end; flex-wrap: wrap; }
+
+/* ── 首頁第一排的載具條碼 ── */
+.carrier-inline { padding: 12px; }
+.carrier-strip {
+  display: flex; flex-direction: column; align-items: center; gap: 4px; width: 100%;
+  background: #fff; border: 0; border-radius: 10px; padding: 10px 8px 6px; cursor: pointer;
+}
+.carrier-strip .carrier-barcode { height: 72px; }
+.carrier-strip-code { font-family: var(--num); font-weight: 700; letter-spacing: .15em; color: #1f2328; }
+.carrier-strip:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.carrier-setup { display: grid; grid-template-columns: 1fr auto; gap: 10px; align-items: end; }
+
+/* ── 通知按鈕與清單 ── */
+.notice-btn { position: relative; }
+.notice-badge {
+  position: absolute; top: -6px; right: -6px; min-width: 20px; height: 20px; padding: 0 5px; border-radius: 99px;
+  background: var(--accent); color: var(--on-accent); font-size: .72rem; font-weight: 700; line-height: 20px; text-align: center;
+}
+.notice-sheet { align-items: flex-start; padding-top: 72px; }
+.notice-panel {
+  width: 100%; max-width: 480px; max-height: calc(100vh - 160px); overflow-y: auto;
+  background: var(--surface); color: var(--text); border-radius: 18px; padding: 16px; display: flex; flex-direction: column; gap: 12px;
+}

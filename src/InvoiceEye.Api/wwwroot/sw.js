@@ -1,7 +1,7 @@
 // 快取 App 外殼，讓它可以加到主畫面；資料（/api）一律走網路
 // 改了 app.js / app.css 時，記得同步更新 index.html 的 ?v= 和這裡的版本
-const CACHE = "invoiceeye-v9";
-const SHELL = ["./", "index.html", "app.css?v=9", "app.js?v=9", "manifest.webmanifest", "icons/icon.svg", "icons/icon-192.png"];
+const CACHE = "invoiceeye-v12";
+const SHELL = ["./", "index.html", "app.css?v=12", "app.js?v=12", "manifest.webmanifest", "icons/icon.svg", "icons/icon-192.png"];
 
 self.addEventListener("install", (e) => e.waitUntil(caches.open(CACHE).then((c) => c.addAll(SHELL.map((u) => new Request(u, { cache: "reload" })))).then(() => self.skipWaiting())));
 self.addEventListener("activate", (e) => e.waitUntil(

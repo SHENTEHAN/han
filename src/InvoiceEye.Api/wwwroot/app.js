@@ -105,12 +105,11 @@ $view.addEventListener("submit", (e) => {
 // ═══════════════════════ 掃描 ═══════════════════════
 
 async function renderScan() {
-  let upcoming = [];
-  try { upcoming = await api("GET", "/api/fixed-expenses/upcoming"); } catch { /* 提醒失敗不影響掃描 */ }
   const liveSupported = !!(navigator.mediaDevices?.getUserMedia) && window.isSecureContext;
+  refreshNotices(); // 通知改到右上角的按鈕，這裡只更新數字
 
   $view.innerHTML = `
-    ${upcoming.map((u) => `<div class="notice gold">⏰ ${esc(u.expense.name)} ${money(u.expense.amount)} 元將在 ${u.daysLeft === 0 ? "今天" : u.daysLeft === 1 ? "明天" : `${u.daysLeft} 天後`}（${esc(u.dueDate)}）自動記帳</div>`).join("")}
+    ${carrierCardHtml()}
     <section class="card">
       <div class="section-title"><h2>拍發票記帳</h2><span class="muted small">電子・收銀機・手開發票</span></div>
       <div class="scan-actions">
@@ -410,7 +409,7 @@ actions.saveCard = async (el) => {
     ? [{ category: f.lines[0].category, amount: total, note: f.lines[0].name === "整張發票" ? null : f.lines[0].name }]
     : f.lines.map((l) => ({ category: l.category, amount: l.amount, note: l.name }));
   const learn = {};
-  for (const l of f.lines) if (l.name !== "整張發票" && l.category !== l.suggested) learn[l.name] = l.category;
+  for (const l of f.lines) if (l.name !== "整張發票" && l.name !== "未讀到的品項" && l.category !== l.suggested) learn[l.name] = l.category;
 
   try {
     const res = await api("POST", "/api/invoices", {
@@ -436,7 +435,9 @@ actions.toggleLive = async () => {
   try {
     const stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: "environment", width: { ideal: 1920 } }, audio: false });
     state.live = { stream, busy: false, timer: null };
-    renderScan();
+    await renderScan();
+    // 鏡頭畫面捲到畫面上方，不用再往下滑
+    document.getElementById("live-slot")?.scrollIntoView({ behavior: "smooth", block: "start" });
   } catch (e) {
     toast("無法開啟鏡頭：" + e.message);
   }
@@ -444,41 +445,145 @@ actions.toggleLive = async () => {
 
 function attachLiveView() {
   const slot = document.getElementById("live-slot");
-  slot.innerHTML = `<div class="live"><video playsinline muted autoplay></video><div class="frame"></div><div class="hint" id="live-hint">把發票放進框內</div></div>`;
+  slot.innerHTML = `
+    <div class="live">
+      <video playsinline muted autoplay></video>
+      <div class="frame"></div>
+      <div class="hint" id="live-hint">把發票放進框內，讀到會自動拍下</div>
+      <div class="live-controls">
+        <button type="button" class="btn" data-action="toggleLive">停止</button>
+        <button type="button" class="btn primary" data-action="captureLive">拍下這張</button>
+      </div>
+    </div>`;
   const video = slot.querySelector("video");
   video.srcObject = state.live.stream;
   clearInterval(state.live.timer);
   state.live.timer = setInterval(() => liveTick(video), 1000);
 }
 
+// 擷取目前鏡頭畫面（長邊最多 1600，夠 AI 讀字）
+async function grabFrame(video) {
+  const canvas = document.createElement("canvas");
+  const scale = Math.min(1, 1600 / Math.max(video.videoWidth, video.videoHeight));
+  canvas.width = video.videoWidth * scale; canvas.height = video.videoHeight * scale;
+  canvas.getContext("2d").drawImage(video, 0, 0, canvas.width, canvas.height);
+  return new Promise((ok) => canvas.toBlob(ok, "image/jpeg", 0.9));
+}
+
+// 自動拍下的門檻（實際用發票測過後可以再調）
+const LIVE = {
+  partialWaitMs: 3000, // 電子發票只讀到一部分時，最多再等幾毫秒等完整的
+  minSharpness: 60,    // 清晰度（拉普拉斯變異數）低於這個就算模糊
+  maxMotion: 10,       // 和上一格的平均差異（0~255）高於這個就算還在晃
+  steadyTicks: 2,      // 傳統發票要連續幾格都清楚、穩定才拍
+};
+
+// 在手機上算這一格的清晰度與晃動程度（縮到寬 320 計算，很快）
+const statsCanvas = document.createElement("canvas");
+function frameStats(video, prevGray) {
+  const w = 320, h = Math.max(1, Math.round(w * video.videoHeight / video.videoWidth));
+  statsCanvas.width = w; statsCanvas.height = h;
+  const g = statsCanvas.getContext("2d", { willReadFrequently: true });
+  g.drawImage(video, 0, 0, w, h);
+  const px = g.getImageData(0, 0, w, h).data;
+  const gray = new Float32Array(w * h);
+  for (let i = 0; i < w * h; i++) gray[i] = 0.299 * px[i * 4] + 0.587 * px[i * 4 + 1] + 0.114 * px[i * 4 + 2];
+  // 清晰度：拉普拉斯運算的變異數，邊緣越銳利數值越大
+  let sum = 0, sum2 = 0, n = 0;
+  for (let y = 1; y < h - 1; y++) {
+    for (let x = 1; x < w - 1; x++) {
+      const i = y * w + x;
+      const lap = 4 * gray[i] - gray[i - 1] - gray[i + 1] - gray[i - w] - gray[i + w];
+      sum += lap; sum2 += lap * lap; n++;
+    }
+  }
+  const sharpness = n ? sum2 / n - (sum / n) ** 2 : 0;
+  // 晃動：和上一格比較的平均灰階差
+  let motion = Infinity;
+  if (prevGray && prevGray.length === gray.length) {
+    let diff = 0;
+    for (let i = 0; i < gray.length; i++) diff += Math.abs(gray[i] - prevGray[i]);
+    motion = diff / gray.length;
+  }
+  return { gray, sharpness, motion };
+}
+
+function setLiveHint(text) {
+  const hint = document.getElementById("live-hint");
+  if (hint) hint.textContent = text;
+}
+
+// 每秒一張只做快速檢查（不呼叫 AI），夠完整、夠清楚就拍下並關鏡頭：
+// - 電子發票：QR Code 完整讀到馬上拍；只讀到一部分就再等最多 3 秒，等不到用讀最多的那張
+// - 傳統／手開發票：整張在畫面裡、找得到紅色號碼，而且連續兩格都清楚、沒晃動才拍
 async function liveTick(video) {
   const live = state.live;
   if (!live || live.busy || !video.videoWidth) return;
   live.busy = true;
   try {
-    const canvas = document.createElement("canvas");
-    const scale = Math.min(1, 1600 / Math.max(video.videoWidth, video.videoHeight));
-    canvas.width = video.videoWidth * scale; canvas.height = video.videoHeight * scale;
-    canvas.getContext("2d").drawImage(video, 0, 0, canvas.width, canvas.height);
-    const blob = await new Promise((ok) => canvas.toBlob(ok, "image/jpeg", 0.85));
-    const card = { id: ++cardSeq, status: "loading" };
-    await recognizeInto(card, blob, false); // 每秒一張，不呼叫 AI
-    if (card.result.found && card.result.invoice.number) {
-      stopLive();
-      state.cards.unshift(card);
-      if (navigator.vibrate) navigator.vibrate(80);
-      renderScan();
-      toast("讀到發票了，請確認後記帳");
-    } else {
-      const hint = document.getElementById("live-hint");
-      if (hint) hint.textContent = "還沒讀到，請拿穩、靠近一點";
+    // 先前讀到一部分的電子發票等太久了，就用讀最多的那張
+    if (live.best && Date.now() - live.partialSince >= LIVE.partialWaitMs) {
+      finishLive(live.best.blob, "QR Code 沒讀完整，用讀到最多的那張…");
+      return;
     }
+    const stats = frameStats(video, live.prevGray);
+    live.prevGray = stats.gray;
+    live.lastStats = { sharpness: Math.round(stats.sharpness), motion: Math.round(stats.motion * 10) / 10 }; // 調整門檻時參考
+    const blob = await grabFrame(video);
+    const r = await recognize(blob, false);
+    if (state.live !== live) return; // 等待中已經停止或手動拍下
+    const cap = r.capture || { state: "none", score: 0, hint: "把發票放進框內" };
+
+    if (cap.state === "complete") { finishLive(blob, "讀到完整的電子發票，正在整理…"); return; }
+
+    if (cap.state === "partial") {
+      live.partialSince ??= Date.now();
+      if (!live.best || cap.score > live.best.score) live.best = { blob, score: cap.score };
+      live.steady = 0;
+      setLiveHint(cap.hint);
+      return;
+    }
+
+    if (cap.state === "candidate") {
+      if (stats.sharpness < LIVE.minSharpness) { live.steady = 0; setLiveHint("畫面有點模糊，請對焦或拿遠一點"); return; }
+      if (stats.motion > LIVE.maxMotion) { live.steady = 0; setLiveHint("找到發票，請拿穩…"); return; }
+      live.steady = (live.steady || 0) + 1;
+      if (live.steady >= LIVE.steadyTicks) { finishLive(blob, "拍下了，正在請 AI 判讀…"); return; }
+      setLiveHint("找到發票，再拿穩一下…");
+      return;
+    }
+
+    live.steady = 0;
+    setLiveHint(`${cap.hint}，或按「拍下這張」`);
   } catch (e) {
-    const hint = document.getElementById("live-hint");
-    if (hint) hint.textContent = e.message;
+    setLiveHint(e.message);
   } finally {
-    if (state.live) state.live.busy = false;
+    if (state.live === live) live.busy = false;
   }
+}
+
+// 手動拍下：手寫或沒有 QR Code 的發票，快速檢查讀不到時用
+actions.captureLive = async () => {
+  const video = document.querySelector("#live-slot video");
+  if (!state.live || !video?.videoWidth) return;
+  finishLive(await grabFrame(video), "已拍下，正在判讀…");
+};
+
+// 關掉鏡頭，把拍下的那一張交給後端完整辨識（含 AI 讀照片與分類），結果顯示在下方
+async function finishLive(blob, message) {
+  stopLive();
+  if (navigator.vibrate) navigator.vibrate(80);
+  const card = { id: ++cardSeq, status: "loading" };
+  state.cards.unshift(card);
+  await renderScan();
+  document.getElementById("cards")?.scrollIntoView({ behavior: "smooth", block: "start" });
+  toast(message);
+  try {
+    await recognizeInto(card, blob, true);
+  } catch (e) {
+    card.status = "error"; card.error = e.message;
+  }
+  renderCards();
 }
 
 function stopLive() {
@@ -1052,6 +1157,39 @@ function code39Svg(text) {
   return `<svg class="carrier-barcode" viewBox="0 0 ${total} ${h}" preserveAspectRatio="none" shape-rendering="crispEdges" role="img" aria-label="手機條碼 ${esc(text)}"><rect width="${total}" height="${h}" fill="#fff"/><g fill="#000">${bars.join("")}</g></svg>`;
 }
 
+// 首頁第一排：直接顯示條碼，不用點開；還沒設定時顯示輸入欄位
+function carrierCardHtml() {
+  const code = state.carrier;
+  if (!code) {
+    return `
+    <section class="card carrier-inline">
+      <form class="carrier-setup" data-submit="saveCarrierInline">
+        <label class="field">手機條碼載具（「/」加 7 碼）
+          <input name="code" placeholder="/AB12C+3" maxlength="8" autocapitalize="characters" autocomplete="off" spellcheck="false" class="num" required>
+        </label>
+        <button class="btn primary" type="submit">儲存</button>
+      </form>
+    </section>`;
+  }
+  return `
+    <section class="card carrier-inline">
+      <button type="button" class="carrier-strip" data-action="openCarrier" aria-label="放大手機條碼 ${esc(code)}">
+        ${code39Svg(code)}
+        <span class="carrier-strip-code">${esc(code)}</span>
+      </button>
+    </section>`;
+}
+actions.openCarrier = () => openCarrier();
+actions.saveCarrierInline = async (form) => {
+  const code = String(new FormData(form).get("code") || "").trim().toUpperCase();
+  if (!carrierValid(code)) { toast("手機條碼格式是「/」加 7 碼英數字，例如 /AB12C+3", 3500); return; }
+  try {
+    state.carrier = (await api("PUT", "/api/carrier", { code })).code;
+    toast("已儲存手機條碼");
+    render();
+  } catch (e) { toast(e.message); }
+};
+
 const $sheet = document.getElementById("carrier-sheet");
 let carrierEditing = false;
 
@@ -1090,8 +1228,11 @@ function renderCarrierSheet() {
 function openCarrier() { carrierEditing = false; $sheet.hidden = false; renderCarrierSheet(); }
 function closeCarrier() { $sheet.hidden = true; $sheet.innerHTML = ""; }
 
-document.getElementById("carrier-btn").addEventListener("click", openCarrier);
-document.addEventListener("keydown", (e) => { if (e.key === "Escape" && !$sheet.hidden) closeCarrier(); });
+document.addEventListener("keydown", (e) => {
+  if (e.key !== "Escape") return;
+  if (!$sheet.hidden) closeCarrier();
+  if (!$noticeSheet.hidden) closeNotices();
+});
 $sheet.addEventListener("click", async (e) => {
   if (e.target === $sheet) { closeCarrier(); return; } // 點背景關閉
   const act = e.target.closest("[data-carrier]")?.dataset.carrier;
@@ -1113,8 +1254,54 @@ async function saveCarrier(code) {
     carrierEditing = false;
     toast(code ? "已儲存手機條碼" : "已刪除手機條碼");
     if (state.carrier) renderCarrierSheet(); else closeCarrier();
+    if (state.tab === "scan") render(); // 首頁第一排的條碼跟著更新
   } catch (err) { toast(err.message); }
 }
+
+// ═══════════════════════ 通知（右上角按鈕）═══════════════════════
+// 固定支出扣款提醒、預算警示、發票中獎，點開才顯示全部
+
+const $noticeSheet = document.getElementById("notice-sheet");
+const $noticeBadge = document.getElementById("notice-badge");
+let notices = [];
+
+async function refreshNotices() {
+  const [upcoming, report, lottery] = await Promise.all([
+    api("GET", "/api/fixed-expenses/upcoming").catch(() => []),
+    api("GET", `/api/report?month=${todayStr().slice(0, 7)}`).catch(() => null),
+    api("GET", "/api/lottery").catch(() => []),
+  ]);
+  notices = [
+    ...lottery.filter((r) => r.status === "Won").map((r) => ({
+      tone: "gold", icon: "🎉",
+      text: `${r.number} 中${r.prize} ${money(r.prizeAmount)} 元，領獎期限到 ${r.claimEnd}`,
+    })),
+    ...(report?.budgetAlerts || []).map((a) => ({ tone: "error", icon: "⚠", text: a })),
+    ...upcoming.map((u) => ({
+      tone: "gold", icon: "⏰",
+      text: `${u.expense.name} ${money(u.expense.amount)} 元將在${u.daysLeft === 0 ? "今天" : u.daysLeft === 1 ? "明天" : ` ${u.daysLeft} 天後`}（${u.dueDate}）自動記帳`,
+    })),
+  ];
+  $noticeBadge.textContent = notices.length > 9 ? "9+" : String(notices.length);
+  $noticeBadge.hidden = notices.length === 0;
+  document.getElementById("notice-btn").setAttribute("aria-label", notices.length ? `通知（${notices.length} 則）` : "通知");
+  if (!$noticeSheet.hidden) renderNotices();
+}
+
+function renderNotices() {
+  $noticeSheet.innerHTML = `
+    <div class="notice-panel">
+      <div class="section-title"><h2>通知</h2><button type="button" class="btn small ghost" data-notice="close">關閉</button></div>
+      ${notices.length === 0 ? `<p class="empty">目前沒有通知</p>` :
+        `<div class="stack">${notices.map((n) => `<div class="notice ${n.tone}"><span aria-hidden="true">${n.icon}</span><span>${esc(n.text)}</span></div>`).join("")}</div>`}
+    </div>`;
+}
+function openNotices() { $noticeSheet.hidden = false; renderNotices(); refreshNotices(); }
+function closeNotices() { $noticeSheet.hidden = true; $noticeSheet.innerHTML = ""; }
+document.getElementById("notice-btn").addEventListener("click", openNotices);
+$noticeSheet.addEventListener("click", (e) => {
+  if (e.target === $noticeSheet || e.target.closest("[data-notice=close]")) closeNotices();
+});
 
 // ═══════════════════════ 啟動 ═══════════════════════
 
@@ -1130,6 +1317,7 @@ async function saveCarrier(code) {
     }
     await loadCategories();
     try { state.carrier = (await api("GET", "/api/carrier")).code; } catch { /* 載具讀不到不影響其他功能 */ }
+    refreshNotices();
   } catch (e) {
     $view.innerHTML = `<div class="notice error">連不到電腦端的伺服器：${esc(e.message)}<br>請確認電腦已執行程式，且手機和電腦連在同一個 Wi-Fi。</div>`;
     return;

@@ -74,12 +74,23 @@ public sealed class RecognitionPipeline
     private InvoiceData RecognizeTraditional(IVisionImage image)
     {
         var full = new Rect(0, 0, image.Width, image.Height);
-        var paper = _engine.FindPaper(image) ?? full;
+        var found = _engine.FindPaper(image);
+        var paper = found ?? full;
         var type = paper.AspectRatio >= CashRegisterMinAspect ? InvoiceType.CashRegister : InvoiceType.Handwritten;
         var data = new InvoiceData { Type = type };
 
+        // 即時掃描用：整張紙是否都在畫面裡（找不到紙張，或紙張就是整個畫面，都不算）
+        if (found is { } p && (p.Width < image.Width || p.Height < image.Height))
+        {
+            data.PaperCoverage = (double)p.Width * p.Height / ((double)image.Width * image.Height);
+            var mx = Math.Max(2, image.Width / 100);
+            var my = Math.Max(2, image.Height / 100);
+            data.PaperTouchesEdge = p.X <= mx || p.Y <= my || p.Right >= image.Width - mx || p.Bottom >= image.Height - my;
+        }
+
         // 發票號碼：紅色預印字
         var red = _engine.FindRedInk(image, paper);
+        data.RedInkFound = red is not null;
         if (red is { } redRect)
         {
             var area = Inflate(redRect, 0.15, image);

@@ -66,6 +66,9 @@ public interface IBusinessRegistry
 /// </summary>
 public sealed class CategoryClassifier
 {
+    /// <summary>QR Code 沒讀完整時，沒讀到的金額放在這一行（不是真的品名，不會被記成品項規則）。</summary>
+    public const string UnreadItems = "未讀到的品項";
+
     private readonly IUserRuleStore _rules;
     private readonly IBusinessRegistry? _registry;
 
@@ -105,11 +108,19 @@ public sealed class CategoryClassifier
             lines.Add(new ClassifiedLine(item.Name, item.Amount, cat, src));
         }
 
-        // 品項加總和總金額不同（折扣、運費）時，差額併入金額最大的一行
+        // 品項加總和總金額不同（折扣、運費）時，差額併入金額最大的一行；
+        // 但 QR Code 沒讀完整時，差額是沒讀到的品項，另外列一行讓使用者選分類
         if (invoice.TotalAmount is { } total)
         {
             var diff = total - lines.Sum(l => l.Amount);
-            if (diff != 0 && lines.Count > 0)
+            if (invoice.ItemsIncomplete && diff > 0)
+            {
+                var (cat, src) = storeCategory is not null ? (storeCategory, ClassificationSource.UserStoreRule)
+                    : industryCategory is not null ? (industryCategory, ClassificationSource.Industry)
+                    : ((string?)null, ClassificationSource.None);
+                lines.Add(new ClassifiedLine(UnreadItems, diff, cat, src));
+            }
+            else if (diff != 0 && lines.Count > 0)
             {
                 var idx = lines.IndexOf(lines.MaxBy(l => l.Amount)!);
                 lines[idx] = lines[idx] with { Amount = lines[idx].Amount + diff };

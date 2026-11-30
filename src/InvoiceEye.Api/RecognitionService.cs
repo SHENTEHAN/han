@@ -24,6 +24,10 @@ public sealed class RecognitionService
         _llm = llm;
     }
 
+    /// <param name="useAi">
+    /// false = 快速檢查：只用影像辨識，完全不呼叫 AI。即時掃描每秒送一張畫面時用，
+    /// 讀到發票後 App 會關掉鏡頭，再用同一張畫面以 useAi = true 完整辨識（AI 讀照片＋分類）。
+    /// </param>
     public async Task<object> RecognizeAsync(Stream photo, bool useAi = true)
     {
         using var buffer = new MemoryStream();
@@ -41,6 +45,7 @@ public sealed class RecognitionService
             _gate.Release();
         }
         if (data.SellerTaxId is { } tax) data.StoreName ??= _ledger.StoreNameOf(tax);
+        var capture = CaptureState(data); // 在 AI 補資料之前判斷，代表影像本身拍得夠不夠好
 
         var categories = _ledger.GetCategories().Where(c => !c.IsIncome).Select(c => c.Name).ToList();
 
@@ -86,6 +91,7 @@ public sealed class RecognitionService
             engine = _pipeline.EngineName,
             found = data.HasValidNumber || data.TotalAmount is not null,
             invoice = Dto.Invoice(data, data.StoreName),
+            capture,
             aiFields,
             lines = lines.Select((l, i) => new { l.Name, l.Amount, l.Category, source = l.Source.ToString(), reason = reasons[i] }),
             needsUserChoice = lines.Any(l => l.Category is null),
@@ -93,6 +99,39 @@ public sealed class RecognitionService
             fixedMatch,
             lottery = new { status = lottery.Status.ToString(), lottery.Message, prize = LotteryChecker.PrizeName(lottery.Prize), lottery.PrizeAmount },
         };
+    }
+
+    /// <summary>即時掃描用：這一格畫面能不能拍下。</summary>
+    /// <param name="State">
+    /// complete = 電子發票 QR Code 完整讀到，馬上拍下；
+    /// partial = 讀到電子發票但不完整（只有左邊 QR Code 或只有條碼），再等一下，等不到就用讀最多的那張；
+    /// candidate = 傳統／手開發票整張在畫面裡、找得到紅色號碼，再確認清晰、拿穩就拍下；
+    /// none = 還不能拍。
+    /// </param>
+    /// <param name="Score">資料多寡，用來挑「讀最多的那張」。</param>
+    public sealed record Capture(string State, int Score, string Hint);
+
+    /// <summary>傳統發票的紙張至少要佔畫面這個比例，才算夠近、字夠大。</summary>
+    private const double MinPaperCoverage = 0.15;
+
+    private static Capture CaptureState(InvoiceData d)
+    {
+        if (d.NumberSource == DataSource.QrCode && d.HasValidNumber)
+            return d.TotalAmount is not null && !d.ItemsIncomplete
+                ? new Capture("complete", 3, "讀到完整的電子發票")
+                : new Capture("partial", 2, "讀到電子發票，正在等右邊的 QR Code…");
+        if (d.NumberSource == DataSource.Barcode && d.HasValidNumber)
+            return new Capture("partial", 1, "讀到條碼，正在等 QR Code…");
+
+        if (d.Type is InvoiceType.CashRegister or InvoiceType.Handwritten)
+        {
+            if (d.PaperCoverage is null) return new Capture("none", 0, "把整張發票放進框內");
+            if (d.PaperTouchesEdge) return new Capture("none", 0, "發票有一部分在畫面外，請拿遠一點");
+            if (d.PaperCoverage < MinPaperCoverage) return new Capture("none", 0, "發票太小了，請靠近一點");
+            if (!d.RedInkFound) return new Capture("none", 0, "找不到紅色的發票號碼，請讓號碼在畫面裡");
+            return new Capture("candidate", 1, "找到發票，請拿穩…");
+        }
+        return new Capture("none", 0, "把發票放進框內");
     }
 
     /// <summary>QR Code 完整讀到的電子發票不需要 AI；其他（傳統發票、只讀到條碼、缺號碼或金額）都請 AI 看一次。</summary>

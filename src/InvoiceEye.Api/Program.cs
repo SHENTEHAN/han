@@ -48,7 +48,7 @@ api.MapGet("/status", (IVisionEngine engine, LedgerService ledger, LlmAssistant 
 });
 
 // ───── 辨識 ─────
-// ai=false：即時掃描每秒送一張畫面，不呼叫 AI，避免用光免費額度
+// ai=false：快速檢查，不呼叫 AI。即時掃描每秒送一張畫面用這個；讀到發票後再用 ai=true 完整辨識那一張
 api.MapPost("/recognize", async (IFormFile photo, bool? ai, RecognitionService recognizer) =>
 {
     if (photo.Length == 0) return Results.BadRequest(new { error = "沒有收到照片" });

@@ -11,7 +11,7 @@
   <link rel="apple-touch-icon" href="icons/icon-192.png">
   <meta name="apple-mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-title" content="恭喜發財">
-  <link rel="stylesheet" href="app.css?v=9">
+  <link rel="stylesheet" href="app.css?v=12">
 </head>
 <body>
   <header class="topbar">
@@ -21,14 +21,17 @@
     </div>
     <div class="topbar-right">
       <span id="engine-badge" class="engine-badge" hidden></span>
-      <button id="carrier-btn" class="carrier-btn" type="button" aria-label="出示載具條碼">
-        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 6v12M7 6v12M10 6v12M14 6v12M16 6v12M20 6v12"/></svg>
-        <span>載具</span>
+      <button id="notice-btn" class="carrier-btn notice-btn" type="button" aria-label="通知">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 16V11a6 6 0 0 1 12 0v5l1.5 2h-15zM10 20a2 2 0 0 0 4 0"/></svg>
+        <span>通知</span>
+        <span id="notice-badge" class="notice-badge" hidden>0</span>
       </button>
     </div>
   </header>
 
   <main id="view" aria-live="polite"></main>
+
+  <div id="notice-sheet" class="carrier-sheet notice-sheet" role="dialog" aria-modal="true" aria-label="通知" hidden></div>
 
   <div id="carrier-sheet" class="carrier-sheet" role="dialog" aria-modal="true" aria-label="載具條碼" hidden></div>
 
@@ -57,6 +60,6 @@
     </button>
   </nav>
 
-  <script src="app.js?v=9"></script>
+  <script src="app.js?v=12"></script>
 </body>
 </html>

@@ -48,6 +48,21 @@ public sealed class InvoiceData
     public string? StoreName { get; set; }
     public List<InvoiceItem> Items { get; set; } = new();
 
+    /// <summary>電子發票的右邊 QR Code 沒讀到，品項比 QR Code 記載的總筆數少。</summary>
+    public bool ItemsIncomplete { get; set; }
+
+    /// <summary>
+    /// 傳統發票：紙張佔整個畫面的比例（0~1），找不到紙張是 null。
+    /// 即時掃描用來判斷「整張發票都在畫面裡」。
+    /// </summary>
+    public double? PaperCoverage { get; set; }
+
+    /// <summary>傳統發票：紙張邊緣貼到畫面邊緣（可能有一部分在畫面外）。</summary>
+    public bool PaperTouchesEdge { get; set; }
+
+    /// <summary>傳統發票：在紙張上找到紅色預印的發票號碼區域。</summary>
+    public bool RedInkFound { get; set; }
+
     public DataSource NumberSource { get; set; }
     public DataSource AmountSource { get; set; }
 
