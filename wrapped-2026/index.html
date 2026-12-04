@@ -1,0 +1,267 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Claude Wrapped 2026</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Archivo+Black&family=Noto+Sans+TC:wght@500;900&display=swap" rel="stylesheet">
+<style>
+/* VOICE occasion: a meme-heavy year-in-review reel, loud and fast
+   IDEA a vertical story reel like a music app's yearly recap, cut on the beat
+   PICTURE each card is a flat colour field with giant type and pumping stickers
+   COLOUR hot pink, acid lime, electric blue, orange, black, yellow; one per card
+   TYPE Archivo Black for numbers + Noto Sans TC 900 for Chinese
+   LAYOUT one 9:16 card centred; full screen on a phone, letterboxed on a laptop */
+:root{color-scheme:dark;--p:0}
+*{box-sizing:border-box;min-width:0}
+html,body{height:100%;margin:0}
+body{background:#0c0c0c;color:#fff;font:500 16px/1.4 "Noto Sans TC",system-ui,sans-serif;display:grid;place-items:center;overflow:hidden;-webkit-tap-highlight-color:transparent}
+.stage{position:relative;width:min(100vw,calc(100svh*9/16));height:min(100svh,calc(100vw*16/9));overflow:hidden;container-type:size;border-radius:clamp(0px,(100vw - 100svh*9/16)*.05,22px);background:#111;user-select:none}
+.slide{position:absolute;inset:0;padding:16cqw 8cqw 10cqw;display:flex;flex-direction:column;justify-content:center;gap:2.2cqw;overflow:hidden}
+.slide>*{position:relative;z-index:2}
+.big{font:900 13cqw/1.02 "Noto Sans TC",sans-serif;letter-spacing:-.02em;margin:0}
+.huge{font:400 30cqw/.9 "Archivo Black",sans-serif;letter-spacing:-.04em;margin:0;white-space:nowrap}
+.mid{font:900 8cqw/1.12 "Noto Sans TC",sans-serif;margin:0}
+.sm{font:500 4.6cqw/1.4 "Noto Sans TC",sans-serif;margin:0;opacity:.85}
+.num{font-family:"Archivo Black",sans-serif}
+.deco{position:absolute;z-index:1;pointer-events:none}
+.pulse{transform:scale(calc(1 + var(--p)*.09))}
+.spin{animation:spin 9s linear infinite}
+.a{opacity:0;animation-duration:.55s;animation-fill-mode:forwards;animation-timing-function:cubic-bezier(.2,1.4,.4,1);animation-delay:var(--d,0s)}
+.slam{animation-name:slam}.rise{animation-name:rise}.pop{animation-name:pop}.left{animation-name:left}.drop{animation-name:drop}
+@keyframes slam{0%{opacity:0;transform:scale(2.6) rotate(-8deg)}60%{opacity:1}100%{opacity:1;transform:none}}
+@keyframes rise{0%{opacity:0;transform:translateY(14cqw)}100%{opacity:1;transform:none}}
+@keyframes pop{0%{opacity:0;transform:scale(0) rotate(12deg)}100%{opacity:1;transform:rotate(var(--r,0deg))}}
+@keyframes left{0%{opacity:0;transform:translateX(-30cqw)}100%{opacity:1;transform:none}}
+@keyframes drop{0%{opacity:0;transform:translateY(-40cqw) rotate(-20deg)}100%{opacity:1;transform:rotate(var(--r,-4deg))}}
+@keyframes spin{to{rotate:360deg}}
+@keyframes marq{to{transform:translateX(-50%)}}
+@keyframes shake{0%,100%{translate:0}25%{translate:-1.2cqw 0}75%{translate:1.2cqw 0}}
+.marq{position:absolute;left:0;z-index:1;white-space:nowrap;font:900 9cqw/1 "Noto Sans TC";animation:marq 4s linear infinite;opacity:.9}
+.tag{display:inline-block;padding:1.6cqw 3.4cqw;border-radius:99px;font:900 4.4cqw/1.2 "Noto Sans TC";border:.6cqw solid currentColor}
+.tags{display:flex;flex-wrap:wrap;gap:2cqw}
+.sticker{display:inline-block;padding:2cqw 4cqw;font:900 5cqw/1.15 "Noto Sans TC";border-radius:2cqw;transform:rotate(var(--r,-4deg))}
+.row{display:grid;grid-template-columns:9cqw minmax(0,1fr);align-items:center;gap:3cqw;padding:2.2cqw 0;border-bottom:.4cqw solid #c8ff3d44}
+.row b{font:400 8cqw/1 "Archivo Black";color:#c8ff3d}
+.row span{font:900 5cqw/1.2 "Noto Sans TC"}
+.row i{display:block;font:500 3.6cqw/1.3 "Noto Sans TC";font-style:normal;opacity:.7;margin-top:.6cqw}
+.bub{max-width:82%;padding:3cqw 4.4cqw;border-radius:5cqw;font:900 5.2cqw/1.3 "Noto Sans TC"}
+.me{align-self:flex-end;background:#fff;color:#111;border-bottom-right-radius:1cqw}
+.ai{align-self:flex-start;background:#111;color:#fff;border-bottom-left-radius:1cqw}
+.grid{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:4cqw 4cqw;margin-top:3cqw}
+.grid div{border-top:.6cqw solid #111;padding-top:1.6cqw}
+.grid small{display:block;font:500 3.6cqw/1.2 "Noto Sans TC";opacity:.75}
+.grid strong{display:block;font:900 5.4cqw/1.15 "Noto Sans TC"}
+/* chrome */
+.bars{position:absolute;top:3.4cqw;left:3cqw;right:3cqw;display:flex;gap:1cqw;z-index:10}
+.bars span{flex:1;height:.9cqw;border-radius:1cqw;background:#ffffff55;overflow:hidden}
+.bars span i{display:block;height:100%;width:0;background:#fff}
+.ui{position:absolute;top:6.4cqw;right:3cqw;z-index:11;display:flex;gap:2cqw}
+.ui button,.cta{font:900 4cqw/1 "Noto Sans TC";border:0;border-radius:99px;background:#0008;color:#fff;min-width:44px;min-height:44px;padding:0 3.6cqw;cursor:pointer}
+.ui button:focus-visible,.cta:focus-visible{outline:3px solid #c8ff3d;outline-offset:2px}
+.logo{position:absolute;top:7.6cqw;left:4cqw;z-index:11;font:400 3.6cqw/1 "Archivo Black";letter-spacing:.02em;opacity:.9;mix-blend-mode:difference}
+.tap{position:absolute;top:16cqw;bottom:0;z-index:9;width:35%}
+.tap.l{left:0}.tap.r{right:0;width:65%}
+.cta{background:#111;font-size:6cqw;padding:4cqw 8cqw;min-height:auto}
+#start{z-index:20}
+.shk{animation:shake .25s 3 var(--d,0s)}
+@media (prefers-reduced-motion:reduce){.a{animation-duration:.01s}.spin,.marq{animation:none}.pulse{transform:none}}
+</style>
+</head>
+<body>
+<main class="stage" id="stage">
+  <section class="slide" id="start" style="background:#ff4fa3;color:#111">
+    <svg class="deco pulse" style="width:90cqw;right:-35cqw;top:-20cqw" viewBox="0 0 100 100"><circle cx="50" cy="50" r="50" fill="#c8ff3d"/></svg>
+    <svg class="deco spin" style="width:55cqw;left:-18cqw;bottom:-12cqw" viewBox="0 0 100 100"><path d="M50 0 61 35 98 35 68 57 79 92 50 70 21 92 32 57 2 35 39 35Z" fill="#2d46ff"/></svg>
+    <p class="mid">你的</p>
+    <p class="huge" style="font-size:36cqw">2026</p>
+    <p class="big">Claude<br>Wrapped</p>
+    <p class="sm" style="opacity:1">年度對話回顧・開聲音看效果最好</p>
+    <div><button class="cta" id="go" type="button">▶ 播放</button></div>
+    <p class="sm" style="font-size:3.4cqw">內容大多是 Claude 為了搞笑瞎掰的，不是你真的聊天紀錄</p>
+  </section>
+  <div class="bars" id="bars"></div>
+  <div class="logo">CLAUDE WRAPPED</div>
+  <div class="ui" id="ui" hidden><button id="mute" type="button" aria-label="靜音">靜音</button><button id="pause" type="button" aria-label="暫停">暫停</button></div>
+  <div class="tap l" id="prev"></div><div class="tap r" id="next"></div>
+</main>
+<script>
+{
+const STAR='<path d="M50 0 61 35 98 35 68 57 79 92 50 70 21 92 32 57 2 35 39 35Z"/>';
+const BLOB='<path d="M50 2C74 2 98 20 96 48S78 98 50 97 3 80 4 50 26 2 50 2Z"/>';
+const SQ='<path d="M2 50Q14 20 26 50T50 50T74 50T98 50" fill="none" stroke-width="9" stroke-linecap="round"/>';
+const deco=(shape,c,css,cls='pulse')=>`<svg class="deco ${cls}" style="${css}" viewBox="0 0 100 100" fill="${c}" stroke="${c}">${shape}</svg>`;
+const A=(cls,d,html,tag='p',extra='')=>`<${tag} class="a ${cls}" style="--d:${d}s;${extra}">${html}</${tag}>`;
+const marq=(t,css)=>`<div class="marq" style="${css}">${(t+'　').repeat(8)}</div>`;
+
+const S=[
+{bg:'#ff4fa3',fg:'#111',beats:8,h:
+ deco(BLOB,'#c8ff3d','width:85cqw;right:-30cqw;top:-15cqw')+deco(STAR,'#2d46ff','width:50cqw;left:-14cqw;bottom:-8cqw','spin')+
+ A('mid rise',0,'2026，')+A('big slam',.25,'你跟 Claude 的')+A('huge slam',.6,'一年','p','font-size:42cqw;font-family:Noto Sans TC;font-weight:900')+A('sm rise',1.1,'準備好被公開處刑了嗎')},
+{bg:'#c8ff3d',fg:'#111',beats:8,h:
+ deco(SQ,'#111','width:70cqw;right:-12cqw;bottom:-6cqw')+
+ A('big rise',0,'今年你跟 AI 講的話')+A('big rise',.35,'比跟你媽講的')+A('huge slam shk',.8,'還多','p','font-family:Noto Sans TC;font-weight:900;color:#ff2e2e')+A('sm rise',1.4,'她知道了會很難過（但她也在用 AI）')},
+{bg:'#111',fg:'#ffe14d',beats:12,h:
+ deco(STAR,'#ffe14d','width:30cqw;right:-6cqw;top:14cqw','spin')+
+ A('mid left',0,'等一下，先說清楚')+A('big rise',.4,'我看不到你的聊天紀錄')+A('mid rise',1.2,'所以接下來的數據，')+A('mid rise',1.6,'是我用 <span style="color:#ff4fa3">100%</span> 的自信瞎掰的')+
+ A('sticker pop',2.6,'跟你週會報告進度一樣','span','background:#ff4fa3;color:#111;--r:-5deg;align-self:flex-start')},
+{bg:'#2d46ff',fg:'#fff',beats:8,h:
+ deco(BLOB,'#ff4fa3','width:70cqw;left:-25cqw;bottom:-20cqw')+deco(STAR,'#c8ff3d','width:28cqw;right:4cqw;top:20cqw','spin')+
+ A('mid rise',0,'今年你傳了')+A('huge slam',.3,'<span data-n="8742">0</span>','p','font-size:28cqw')+A('big rise',.7,'則訊息')+A('sm rise',1.3,'平均一天 24 則，比你回 LINE 還勤勞')},
+{bg:'#ff6b1a',fg:'#111',beats:8,h:
+ deco(SQ,'#fff','width:80cqw;right:-20cqw;top:2cqw')+
+ A('mid rise',0,'其中有')+A('huge slam',.3,'<span data-n="1203">0</span>','p','font-size:28cqw')+A('big rise',.7,'則是「謝謝」')+A('sticker pop',1.4,'AI 統治世界那天，你會被分到好宿舍','span','background:#111;color:#ff6b1a;--r:3deg;align-self:flex-start')},
+{bg:'#b9a6ff',fg:'#111',beats:8,h:
+ marq('再改一下','top:12cqw;color:#fff')+marq('再改一下','bottom:8cqw;color:#fff;animation-direction:reverse')+
+ A('mid rise',0,'你的年度關鍵字')+A('big slam',.4,'「再改一下」','p','font-size:14cqw;white-space:nowrap')+A('mid rise',1,'出現了 <span class="num" data-n="487">0</span> 次')+A('sm rise',1.6,'然後你最後都選第一版')},
+{bg:'#111',fg:'#fff',beats:16,h:
+ A('big left',0,'年度熱門提問<br><span style="color:#c8ff3d">Top 5</span>')+
+ [['幫我改得自然一點','但不要太自然，要像我寫的'],['這個 bug 是怎樣','附上 400 行程式碼，沒有錯誤訊息'],['晚餐吃什麼','然後一個都沒採納'],['幫我回 email 但不要太卑微','改了 6 版，越改越卑微'],['你確定嗎？','（詳見下一頁）']]
+  .map((r,i)=>A('row rise',.5+i*.35,`<b>${i+1}</b><span>${r[0]}<i>${r[1]}</i></span>`,'div')).join('')},
+{bg:'#ff2e2e',fg:'#fff',beats:12,h:
+ deco(BLOB,'#111','width:60cqw;right:-25cqw;top:-10cqw')+
+ A('mid rise',0,'你最活躍的時段')+A('huge slam',.35,'2:47','p','font-size:34cqw')+A('big rise',.8,'凌晨')+A('sm rise',1.3,'在這個時間，你問過：','p','opacity:1')+
+ '<div class="tags">'+['人生的意義是什麼','泡麵加蛋要煮幾分鐘','辭職信範本（不要太衝）','貓為什麼一直盯著我'].map((t,i)=>A('tag pop',1.7+i*.3,t,'span',`--r:${i%2?2:-3}deg`)).join('')+'</div>'},
+{bg:'#ffe14d',fg:'#111',beats:12,h:
+ A('bub me pop',0,'你確定嗎？','div')+A('bub ai pop',.45,'抱歉，你說得對，應該是…','div')+A('bub me pop',.9,'你確定嗎？？','div')+
+ A('mid rise',1.6,'這句話你說了 <span class="num" data-n="312">0</span> 次')+A('big slam',2.2,'我改口了 311 次')+A('sm rise',2.9,'剩下那 1 次是你自己打錯字')},
+{bg:'#fff',fg:'#111',beats:12,h:
+ deco(STAR,'#ff4fa3','width:34cqw;right:-8cqw;bottom:6cqw','spin')+
+ A('sticker pop',0,'全片唯一一筆真實數據','span','background:#111;color:#c8ff3d;--r:-3deg;align-self:flex-start')+
+ A('mid rise',.4,'你今年開了一個 GitHub repo，裡面只有一個')+A('huge slam',1,'5 bytes','p','font-size:21cqw')+A('mid rise',1.4,'的 README，內容是「# han」')+A('sm rise',2,'極簡主義大師。連 commit 都只有一個叫 Initial commit。')},
+{bg:'#ff4fa3',fg:'#111',beats:12,h:
+ deco(BLOB,'#2d46ff','width:70cqw;left:-30cqw;top:-18cqw')+
+ A('mid rise',0,'你的 AI 人格是')+A('big slam',.4,'改到第 17 版<br>又改回第 1 版型')+A('mid rise',1.1,'猶豫程度贏過 <span class="num">99.2%</span> 的使用者')+
+ '<div class="tags">'+['要求很多','但會說謝謝','半夜出沒','不看說明直接問'].map((t,i)=>A('tag pop',1.6+i*.25,t,'span')).join('')+'</div>'},
+{bg:'#c8ff3d',fg:'#111',beats:8,h:
+ deco(SQ,'#2d46ff','width:90cqw;left:-10cqw;bottom:-14cqw')+
+ A('mid rise',0,'你的年度曲風')+A('big slam',.35,'焦慮系<br>Lo-fi','p','font-size:20cqw')+A('sm rise',1,'副曲風：deadline 前一晚的 EDM、週一早上的爵士悲歌')},
+{bg:'#2d46ff',fg:'#fff',beats:12,h:
+ A('mid left',0,'年度最荒謬時刻')+
+ A('bub me pop',.5,'幫我做一個 Spotify 風格的 2026 年度回顧，要有配樂跟動畫','div')+
+ A('bub ai pop',1.3,'可是我看不到你的聊天紀錄耶','div')+
+ A('bub me pop',2.1,'……','div')+
+ A('bub ai pop',2.8,'好啦我自己掰','div')+
+ A('sm rise',3.4,'12 月 4 日，也就是今天。你正在看的就是這個。','p','opacity:1')},
+{bg:'#ff6b1a',fg:'#111',beats:16,end:true,h:
+ deco(STAR,'#111','width:26cqw;right:5cqw;top:15cqw','spin')+
+ A('big slam',0,'Claude<br>Wrapped 2026','p','font-size:12cqw')+
+ '<div class="grid">'+[['訊息','8,742 則'],['說謝謝','1,203 次'],['年度關鍵字','再改一下'],['活躍時段','凌晨 2:47'],['AI 人格','第 17 版改回第 1 版型'],['年度曲風','焦慮系 Lo-fi']].map((c,i)=>A('rise',.3+i*.15,`<small>${c[0]}</small><strong>${c[1]}</strong>`,'div')).join('')+'</div>'+
+ A('mid rise',1.4,'2027 見。記得說謝謝。')+A('sm rise',1.6,'數據純屬 Claude 瞎掰，如有雷同，那你真的很猶豫','p','font-size:3.4cqw')+
+ `<div class="a rise" style="--d:1.8s"><button class="cta" id="again" type="button">↻ 再看一次</button></div>`}
+];
+
+const stage=document.getElementById('stage'),barsEl=document.getElementById('bars'),ui=document.getElementById('ui');
+barsEl.innerHTML=S.map(()=>'<span><i></i></span>').join('');
+const fills=[...barsEl.querySelectorAll('i')];
+const BPM=124,SPB=60/BPM;
+let ctx=null,master=null,cur=-1,curStart=0,started=false,ended=false,paused=false,muted=false,slideEl=null;
+let pClock=0,pBase=performance.now();
+const now=()=>ctx?ctx.currentTime:(paused?pClock:pClock+(performance.now()-pBase)/1000);
+
+function countUp(el){
+  const n=+el.dataset.n,t0=performance.now(),dur=1100;
+  const tick=t=>{const k=Math.min(1,(t-t0)/dur);el.textContent=Math.round(n*(1-(1-k)**3)).toLocaleString('en-US');if(k<1)requestAnimationFrame(tick)};
+  setTimeout(()=>requestAnimationFrame(tick),350);
+}
+function show(i,start){
+  i=Math.max(0,Math.min(S.length-1,i));
+  cur=i;curStart=start;ended=false;
+  const s=S[i],el=document.createElement('section');
+  el.className='slide';el.style.background=s.bg;el.style.color=s.fg;el.innerHTML=s.h;
+  if(slideEl)slideEl.remove();
+  stage.insertBefore(el,barsEl);slideEl=el;
+  el.querySelectorAll('[data-n]').forEach(countUp);
+  const again=el.querySelector('#again');
+  if(again)again.addEventListener('click',e=>{e.stopPropagation();restartMusic();show(0,beat())});
+  fills.forEach((f,k)=>f.style.width=k<i?'100%':'0');
+}
+const beat=()=>(now()-t0)/SPB;
+let t0=0;
+
+/* ---------- music: synthesized four-on-the-floor in A minor ---------- */
+let noise=null,nextT=0,step=0,timer=null,delay=null;
+const kicks=[];
+const CH=[[220,261.63,329.63],[174.61,220,261.63],[196,261.63,329.63],[196,246.94,293.66]];
+const BASS=[110,87.31,130.81,98];
+const LEAD=[[659,0,0,523,0,0,440,0,0,0,523,0,587,0,523,0],[523,0,0,440,0,0,349,0,0,0,440,0,523,0,440,0],[392,0,0,523,0,0,659,0,0,0,784,0,659,0,523,0],[587,0,0,494,0,0,392,0,0,0,494,0,587,0,659,0]];
+function env(g,t,peak,dec){g.gain.setValueAtTime(peak,t);g.gain.exponentialRampToValueAtTime(.0001,t+dec)}
+function kick(t){const o=ctx.createOscillator(),g=ctx.createGain();o.frequency.setValueAtTime(160,t);o.frequency.exponentialRampToValueAtTime(42,t+.12);env(g,t,1,.35);o.connect(g).connect(master);o.start(t);o.stop(t+.4);kicks.push(t)}
+function nz(t,type,f,peak,dec){const s=ctx.createBufferSource(),fl=ctx.createBiquadFilter(),g=ctx.createGain();s.buffer=noise;fl.type=type;fl.frequency.value=f;env(g,t,peak,dec);s.connect(fl).connect(g).connect(master);s.start(t);s.stop(t+dec+.05)}
+function tone(t,f,type,peak,dec,cut,dest){const o=ctx.createOscillator(),fl=ctx.createBiquadFilter(),g=ctx.createGain();o.type=type;o.frequency.value=f;fl.type='lowpass';fl.frequency.setValueAtTime(cut,t);fl.frequency.exponentialRampToValueAtTime(cut*.35,t+dec);env(g,t,peak,dec);o.connect(fl).connect(g).connect(dest||master);o.start(t);o.stop(t+dec+.05)}
+function play(t,st){
+  const bar=Math.floor(st/16),s=st%16,c=bar%4,phrase=bar%8;
+  const drop=bar>=2;
+  if(s%4===0)kick(t);
+  if(s%4===2)nz(t,'highpass',7000,drop?.28:.16,.12);
+  else if(drop)nz(t,'highpass',9000,.07,.03);
+  if(bar>=4&&(s===4||s===12))nz(t,'bandpass',1600,.5,.18);
+  if(phrase===7&&s>=12)nz(t,'bandpass',1800,.35,.08);
+  if(drop&&s%2===0&&s%4!==0)tone(t,BASS[c],'sawtooth',.32,.22,900);
+  if(drop&&(s===3||s===6||s===11))CH[c].forEach(f=>{tone(t,f,'sawtooth',.06,.28,2600);tone(t,f*1.006,'sawtooth',.05,.28,2600)});
+  const lf=LEAD[c][s];
+  if(bar>=6&&phrase!==7&&lf)tone(t,lf,'square',.07,.16,3800,delay);
+}
+function sched(){while(nextT<ctx.currentTime+.12){play(nextT,step);nextT+=SPB/4;step++}}
+function initAudio(){
+  try{
+    ctx=new (window.AudioContext||window.webkitAudioContext)();
+    master=ctx.createGain();master.gain.value=.8;
+    const comp=ctx.createDynamicsCompressor();master.connect(comp).connect(ctx.destination);
+    noise=ctx.createBuffer(1,ctx.sampleRate,ctx.sampleRate);const d=noise.getChannelData(0);for(let k=0;k<d.length;k++)d[k]=Math.random()*2-1;
+    delay=ctx.createGain();const dl=ctx.createDelay(1),fb=ctx.createGain();dl.delayTime.value=SPB*.75;fb.gain.value=.3;
+    delay.connect(master);delay.connect(dl);dl.connect(fb).connect(dl);fb.connect(master);
+  }catch(e){ctx=null}
+}
+function restartMusic(){
+  if(ctx){master.gain.cancelScheduledValues(ctx.currentTime);master.gain.setValueAtTime(muted?0:.8,ctx.currentTime);nextT=ctx.currentTime+.05;step=0;kicks.length=0;if(!timer)timer=setInterval(sched,25)}
+  t0=now()+(ctx?.05:0);
+}
+
+function loop(){
+  const t=now();
+  while(kicks.length&&kicks[0]<t-.3)kicks.shift();
+  let last=-1;for(const k of kicks)if(k<=t)last=k;
+  const p=last<0?0:Math.max(0,1-(t-last)/.28);
+  stage.style.setProperty('--p',p.toFixed(3));
+  if(started&&cur>=0){
+    const s=S[cur],el=beat()-curStart,k=Math.min(1,Math.max(0,el/s.beats));
+    fills[cur].style.width=(k*100)+'%';
+    if(k>=1){
+      if(!s.end)show(cur+1,curStart+s.beats);
+      else if(!ended){ended=true;if(ctx){master.gain.setValueAtTime(master.gain.value,ctx.currentTime);master.gain.linearRampToValueAtTime(0,ctx.currentTime+2)}setTimeout(()=>{if(ended&&timer){clearInterval(timer);timer=null}},2100)}
+    }
+  }
+  requestAnimationFrame(loop);
+}
+
+document.getElementById('go').addEventListener('click',e=>{
+  e.stopPropagation();
+  initAudio();if(ctx&&ctx.state==='suspended')ctx.resume();
+  document.getElementById('start').remove();
+  started=true;ui.hidden=false;restartMusic();show(0,0);
+});
+function jump(d){if(!started)return;if(ended&&d>0)return;if(ended){ended=false;if(ctx){master.gain.cancelScheduledValues(ctx.currentTime);master.gain.setValueAtTime(muted?0:.8,ctx.currentTime);if(!timer){nextT=ctx.currentTime+.05;timer=setInterval(sched,25)}}}show(cur+d,beat())}
+document.getElementById('next').addEventListener('click',()=>jump(1));
+document.getElementById('prev').addEventListener('click',()=>jump(-1));
+document.addEventListener('keydown',e=>{if(e.key==='ArrowRight')jump(1);else if(e.key==='ArrowLeft')jump(-1);else if(e.key===' '&&started){e.preventDefault();togglePause()}});
+function togglePause(){
+  paused=!paused;
+  if(ctx){paused?ctx.suspend():ctx.resume()}else{if(paused)pClock+= (performance.now()-pBase)/1000;else pBase=performance.now()}
+  stage.style.setProperty('--ps',paused?'paused':'running');
+  document.querySelectorAll('.a,.spin,.marq').forEach(n=>n.style.animationPlayState=paused?'paused':'running');
+  const b=document.getElementById('pause');b.textContent=paused?'播放':'暫停';b.setAttribute('aria-label',b.textContent);
+}
+document.getElementById('pause').addEventListener('click',e=>{e.stopPropagation();togglePause()});
+document.getElementById('mute').addEventListener('click',e=>{
+  e.stopPropagation();muted=!muted;
+  if(ctx&&!ended)master.gain.setValueAtTime(muted?0:.8,ctx.currentTime);
+  e.currentTarget.textContent=muted?'開聲音':'靜音';
+});
+requestAnimationFrame(loop);
+}
+</script>
+</body>
+</html>
