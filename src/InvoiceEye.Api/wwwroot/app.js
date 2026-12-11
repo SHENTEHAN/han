@@ -107,9 +107,11 @@ $view.addEventListener("submit", (e) => {
 async function renderScan() {
   const liveSupported = !!(navigator.mediaDevices?.getUserMedia) && window.isSecureContext;
   refreshNotices(); // 通知改到右上角的按鈕，這裡只更新數字
+  await refreshStatus(); // 影像辨識可能剛斷掉或恢復
 
   $view.innerHTML = `
     ${carrierCardHtml()}
+    ${visionNoticeHtml()}
     <section class="card">
       <div class="section-title"><h2>拍發票記帳</h2><span class="muted small">電子・收銀機・手開發票</span></div>
       <div class="scan-actions">
@@ -543,6 +545,9 @@ async function liveTick(video) {
       setLiveHint(cap.hint);
       return;
     }
+
+    // 影像辨識暫停：判斷不了畫面裡有沒有發票，不自動拍（避免浪費 AI 額度），等使用者按「拍下這張」
+    if (cap.state === "manual") { live.steady = 0; setLiveHint(cap.hint); return; }
 
     if (cap.state === "candidate") {
       if (stats.sharpness < LIVE.minSharpness) { live.steady = 0; setLiveHint("畫面有點模糊，請對焦或拿遠一點"); return; }
@@ -1351,18 +1356,42 @@ $noticeSheet.addEventListener("click", (e) => {
   if (e.target === $noticeSheet || e.target.closest("[data-notice=close]")) closeNotices();
 });
 
+// ═══════════════════════ 伺服器狀態 ═══════════════════════
+
+// 更新 state.status 和標題旁的小標籤；strict = 連不到就丟出錯誤（啟動時用）
+async function refreshStatus(strict = false) {
+  try { state.status = await api("GET", "/api/status"); }
+  catch (e) { if (strict) throw e; return; }
+  const s = state.status, badge = document.getElementById("engine-badge");
+  if (s.isDemo) {
+    badge.textContent = "示範模式";
+    badge.title = "電腦端沒有啟用 Open eVision，辨識結果是示範資料";
+  } else if (s.visionAvailable === false) {
+    badge.textContent = s.llm ? "AI 判讀" : "影像辨識暫停";
+    badge.title = s.visionError || "影像辨識暫時不能用";
+  }
+  badge.hidden = !(s.isDemo || s.visionAvailable === false);
+}
+
+// 影像辨識（Open eVision）不能用時，掃描頁最上方的警告
+function visionNoticeHtml() {
+  const s = state.status;
+  if (!s || s.visionAvailable !== false) return "";
+  return `<div class="notice warn vision-notice" role="status">
+    <b>影像辨識暫停</b>：${esc(s.visionError || "Open eVision 不能用")}。
+    ${s.llm
+      ? "拍的照片改由 AI 判讀，每張用 1 次 AI 額度；QR Code 裡的品項明細讀不到，請核對號碼和金額。即時掃描不會自動拍，請按「拍下這張」。"
+      : "AI 也沒有啟用，請用下方「手動記帳」輸入。"}
+    <span class="muted small">電腦端每 30 秒會自動重試，恢復後就會切回。</span>
+  </div>`;
+}
+
 // ═══════════════════════ 啟動 ═══════════════════════
 
 (async function start() {
   state.month = todayStr().slice(0, 7);
   try {
-    state.status = await api("GET", "/api/status");
-    if (state.status.isDemo) {
-      const badge = document.getElementById("engine-badge");
-      badge.textContent = "示範模式";
-      badge.title = "電腦端沒有啟用 Open eVision，辨識結果是示範資料";
-      badge.hidden = false;
-    }
+    await refreshStatus(true);
     await loadCategories();
     try { state.carrier = (await api("GET", "/api/carrier")).code; } catch { /* 載具讀不到不影響其他功能 */ }
     refreshNotices();

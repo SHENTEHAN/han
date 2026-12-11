@@ -26,4 +26,10 @@
     <ProjectReference Include="..\..\src\InvoiceEye.Core\InvoiceEye.Core.csproj" />
   </ItemGroup>
 
+  <!-- 不參考整個 Api 專案（伺服器執行中會鎖住它的 dll），只把要測的檔案編進來 -->
+  <ItemGroup>
+    <FrameworkReference Include="Microsoft.AspNetCore.App" />
+    <Compile Include="..\..\src\InvoiceEye.Api\VisionEngineHost.cs" Link="Api\VisionEngineHost.cs" />
+  </ItemGroup>
+
 </Project>

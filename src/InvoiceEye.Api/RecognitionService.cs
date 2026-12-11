@@ -11,15 +11,15 @@ public sealed class RecognitionService
 {
     private const string WholeInvoice = "整張發票";
 
-    private readonly RecognitionPipeline _pipeline;
+    private readonly VisionEngineHost _vision;
     private readonly LedgerService _ledger;
     private readonly LlmAssistant _llm;
     // Open eVision 的工具物件不保證可同時多執行緒使用，一次只辨識一張
     private readonly SemaphoreSlim _gate = new(1, 1);
 
-    public RecognitionService(IVisionEngine engine, LedgerService ledger, LlmAssistant llm)
+    public RecognitionService(VisionEngineHost vision, LedgerService ledger, LlmAssistant llm)
     {
-        _pipeline = new RecognitionPipeline(engine);
+        _vision = vision;
         _ledger = ledger;
         _llm = llm;
     }
@@ -34,29 +34,55 @@ public sealed class RecognitionService
         await photo.CopyToAsync(buffer);
         var bytes = buffer.ToArray();
 
-        InvoiceData data;
-        await _gate.WaitAsync();
-        try
+        // 0. 影像辨識（Open eVision）。不能用時不給假資料，整張交給 AI 看
+        var engine = _vision.Engine;
+        InvoiceData? data = null;
+        if (engine is not null)
         {
-            data = await Task.Run(() => _pipeline.Recognize(new MemoryStream(bytes)));
+            await _gate.WaitAsync();
+            try
+            {
+                data = await Task.Run(() => new RecognitionPipeline(engine).Recognize(new MemoryStream(bytes)));
+            }
+            catch (Exception ex) when (VisionEngineHost.IsEngineBroken(ex))
+            {
+                _vision.ReportFailure(engine, ex); // 例如中途拔掉 dongle：這張改由 AI 看，背景重試
+            }
+            finally
+            {
+                _gate.Release();
+            }
         }
-        finally
+        var visionDown = data is null;
+        var ai = useAi && _llm.Enabled;
+        if (data is null)
         {
-            _gate.Release();
+            data = new InvoiceData { Type = InvoiceType.Unknown };
+            if (useAi)
+                data.Warnings.Add(ai
+                    ? $"影像辨識暫時不能用（{_vision.Error}），這張由 AI 看照片判讀"
+                    : $"影像辨識暫時不能用（{_vision.Error}），AI 也沒有啟用，請手動輸入號碼和金額");
         }
+
         if (data.SellerTaxId is { } tax) data.StoreName ??= _ledger.StoreNameOf(tax);
-        var capture = CaptureState(data); // 在 AI 補資料之前判斷，代表影像本身拍得夠不夠好
+        var capture = visionDown
+            ? new Capture("manual", 0, "影像辨識暫停，對準發票後按「拍下這張」")
+            : CaptureState(data); // 在 AI 補資料之前判斷，代表影像本身拍得夠不夠好
 
         var categories = _ledger.GetCategories().Where(c => !c.IsIncome).Select(c => c.Name).ToList();
 
         // 1. 影像辨識沒讀到的（沒有 QR Code、手寫字），請 AI 看照片補上
         LlmReading? reading = null;
         var aiFields = new List<string>();
-        var ai = useAi && _llm.Enabled;
         if (ai && NeedsReading(data))
         {
             reading = await _llm.ReadInvoiceAsync(bytes, categories);
             if (reading is not null) aiFields = Merge(data, reading);
+            else
+            {
+                data.Warnings.RemoveAll(w => w.EndsWith("這張由 AI 看照片判讀"));
+                data.Warnings.Insert(0, "AI 這次沒有回應（可能是服務忙碌或額度用完），請稍後再拍一次，或手動輸入號碼和金額");
+            }
         }
 
         // 2. 依規則分類；規則判斷不出來的，請 AI 依店家、統編、品名推測
@@ -88,10 +114,11 @@ public sealed class RecognitionService
 
         return new
         {
-            engine = _pipeline.EngineName,
+            engine = engine is null || visionDown ? "ai-only" : engine.Name,
             found = data.HasValidNumber || data.TotalAmount is not null,
             invoice = Dto.Invoice(data, data.StoreName),
             capture,
+            vision = new { available = !visionDown, error = visionDown ? _vision.Error : null },
             aiFields,
             lines = lines.Select((l, i) => new { l.Name, l.Amount, l.Category, source = l.Source.ToString(), reason = reasons[i] }),
             needsUserChoice = lines.Any(l => l.Category is null),

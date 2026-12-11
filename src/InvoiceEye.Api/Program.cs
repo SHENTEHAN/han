@@ -19,7 +19,8 @@ builder.Services.Configure<JsonOptions>(o =>
 var dbPath = builder.Configuration["Database:Path"] ?? Path.Combine(AppContext.BaseDirectory, "data", "invoiceeye.db");
 builder.Services.AddSingleton(_ => Db.ForFile(dbPath));
 builder.Services.AddSingleton(sp => new LedgerService(sp.GetRequiredService<Db>()));
-builder.Services.AddSingleton<IVisionEngine>(sp => VisionEngineFactory.Create(builder.Configuration, sp.GetRequiredService<ILogger<Program>>()));
+builder.Services.AddSingleton<VisionEngineHost>();
+builder.Services.AddHostedService(sp => sp.GetRequiredService<VisionEngineHost>()); // 影像引擎不能用時定時重試
 builder.Services.AddSingleton<LlmAssistant>();
 builder.Services.AddSingleton<RecognitionService>();
 builder.Services.AddSingleton<WinningNumbersSync>();
@@ -37,10 +38,13 @@ app.UseStaticFiles(new StaticFileOptions
 
 var api = app.MapGroup("/api");
 
-api.MapGet("/status", (IVisionEngine engine, LedgerService ledger, LlmAssistant llm) => new
+api.MapGet("/status", (VisionEngineHost vision, LedgerService ledger, LlmAssistant llm) => new
 {
-    engine = engine.Name,
-    isDemo = engine is MockVisionEngine,
+    engine = vision.Engine?.Name ?? "unavailable",
+    isDemo = vision.IsDemo,
+    // 影像辨識不能用（例如 dongle 沒插）時 visionError 是原因，App 顯示警告；照片改由 AI 判讀
+    visionAvailable = vision.Engine is not null,
+    visionError = vision.Error,
     llm = llm.Enabled,
     llmProvider = llm.ProviderName,
     today = ledger.Today,

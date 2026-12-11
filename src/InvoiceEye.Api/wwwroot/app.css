@@ -127,6 +127,8 @@ label.field { display: flex; flex-direction: column; gap: 4px; font-size: .85rem
 .notice.good { background: var(--good-soft); color: var(--good); }
 .notice.gold { background: var(--gold-soft); color: var(--gold); }
 .notice ul { margin: 0; padding-left: 1.1em; }
+.vision-notice { display: block; line-height: 1.55; }
+.vision-notice .small { display: block; margin-top: 4px; color: inherit; opacity: .8; }
 
 /* ── 發票確認卡 ── */
 .invoice-head { display: flex; justify-content: space-between; align-items: flex-start; gap: 12px; }

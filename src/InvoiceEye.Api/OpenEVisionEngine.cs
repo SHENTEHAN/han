@@ -42,11 +42,15 @@ public sealed class OpenEVisionEngine : IVisionEngine
         };
 
         // 建一張小影像並做一次轉換，確認 Open eVision 可以使用（沒有授權時會在這裡丟例外）
+        // 沒有授權時會定時重試，用 finally 釋放，避免每次重試都留下影像
         var probeColor = new EImageC24(8, 8);
         var probeGray = new EImageBW8(8, 8);
-        EasyImage.Convert(probeColor, probeGray);
-        DisposeQuietly(probeColor);
-        DisposeQuietly(probeGray);
+        try { EasyImage.Convert(probeColor, probeGray); }
+        finally
+        {
+            DisposeQuietly(probeColor);
+            DisposeQuietly(probeGray);
+        }
 
         if (_ocrModelPath is null || !File.Exists(_ocrModelPath))
         {
